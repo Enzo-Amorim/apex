@@ -17,7 +17,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
-           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "cut", "page", "pageover", "pageslow", "pagebad", "crash", "forced", "firstpaint", "badtwice", "leftover", "paintover", "slidebutton", "atonce", "laps", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "sametime"]
+           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "cut", "page", "pageover", "pageslow", "pagebad", "crash", "forced", "firstpaint", "badtwice", "leftover", "paintover", "slidebutton", "atonce", "laps", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "sametime", "twice", "twice_word", "lateend", "queuelock"]
 if len(sys.argv) < 2 or sys.argv[1] not in STORIES + ["speed"]:              # speed: for test_speed.py
     with ThreadPoolExecutor(min(len(STORIES), os.cpu_count() or 1)) as pool:       # each story is a program of its own
         done = list(pool.map(lambda s: subprocess.run([sys.executable, __file__, s] + sys.argv[1:], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT), STORIES))
@@ -187,6 +187,7 @@ def call(fn, *args):
 class Slow: ms, until = 0, 0                          # what the unit's drawing takes: 0, as fast as it is asked
 work = dict.fromkeys(("wakes", "calls", "gl", "written", "uploaded", "looks", "log", "code", "redraws"), 0)      # what the program did, for speed()
 files, events, next_handle, locks, last_error, held, soon_done = {}, {}, 100, {}, 0, [], []
+abandoned = set()                       # locks that a program of the car's had when it ended
 props, links, timers, drawn, updates, tiles = {}, {}, {}, {}, 0, []
 came, out_at, late, rows = 0, None, [], []                                   # signals on their way to the window's thread; when a picture was decoded; how long each took to be drawn
 layout = (0, 0, 0, 0, 0, 0, 0)
@@ -301,7 +302,7 @@ def on_call(_uc, at, _size, _):
         if files[e] == "mutex UI_FUNCDB_QUEUE_SYNC_FUNCTION_07" and Car.locked:
             def ours(): held.append(files[e]); return 0
             return pause("Wait", now + ms, lambda: not Car.locked, lambda: 258 if Car.locked else ours())
-        if files[e][:5] == "mutex": held.append(files[e]); uc.reg_write(R[0], 0); return      # pause() sees to it that none is held in sleep
+        if files[e][:5] == "mutex": held.append(files[e]); uc.reg_write(R[0], 0x80 if any(files[e].endswith(n) for n in abandoned) else 0); return      # pause() sees to it that none is held in sleep
 
         def end():
             if events.get(e): events[e] = False; return 0
@@ -1114,6 +1115,19 @@ def busy():
     live()
 
 
+def lateend():
+    """DiPO.exe has much to do as the app is closed, and takes in late that something else is on the screen"""
+    connected(); live(); advance(1000); Car.slow = 600
+    timers.clear(); threads.append(gui); gui.wake, gui.then = now, lambda: 0
+    check("the program ends", until(lambda: "exit 0" in the_log(), 5000), the_log()[-300:]); check("but only once the decoder is closed", Decoder.freed == 1, the_log()[-600:])
+
+
+def queuelock():
+    """a program of the car's ended while it had the lock of DiPO.exe's queue, another while it had the ring's"""
+    connected(); abandoned.update(("UI_FUNCDB_QUEUE_SYNC_FUNCTION_07", "DIPOQUEUELOCK")); live(); advance(3000)
+    check("the phone is asked all the same, and the locks are given back", Car.stream and not held, held)
+
+
 def leave():
     connected(); live()
     timers.clear(); threads.append(gui); gui.wake, gui.then = now, lambda: 0; advance(3000)
@@ -1236,6 +1250,24 @@ def replug():
     Car.word_after = 900; Car.connect(); advance(750); press(2, 1); advance(300)      # as in a car: the page asks 0.45 seconds after it has connected
     check("the page asks before the iPhone's first word: it waits", len(Car.says) == n and props["live"] == 1, (Car.says[n:], props))
     check("and has the picture after that", until(lambda: props["live"] == 2, 3000) and Car.says[n:] == [3] and not Car.asked_menu, (Car.says[n:], Car.asked_menu, props))
+
+
+def camera_twice(word):
+    """the camera comes on once more, at every moment around the one when the phone is asked for its screen again"""
+    connected(); live(); bad = []
+    for ms in range(476, 520, 4):
+        Car.menu(0); advance(300); Car.menu(6); advance(ms); Car.menu(0); advance(60)
+        for _ in range(30):
+            advance(20)
+            if Car.get(Car.SCREEN + 0x1C) not in (1, 2): bad.append((ms, "the phone has the screen beside the camera", Car.get(Car.SCREEN + 0x1C))); break
+        Car.menu(word)
+        if not until(lambda: props["live"] == 2 and Car.stream, 6000): bad.append((ms, "CarPlay does not come back", props["live"])); live()
+        if Car.asked_menu: bad.append((ms, "the menu is asked for the car's own page, which ends the app")); Car.asked_menu.clear()
+    check("the camera keeps the screen, and CarPlay comes back by itself after it", not bad, bad)
+
+
+def twice(): camera_twice(6)
+def twice_word(): camera_twice(3)
 
 
 def sametime():

@@ -3,7 +3,7 @@
 CarPlay in full size on the centre screen of a Volvo Sensus head unit (IHU 3.2), and what you choose behind the wheel: the
 iPhone's own map, a sport page, a lap timer for track days, or the map with numbers over it.
 
-**Version 0.1.0-beta. It has not run in a car yet.** Everything below was seen on a computer only: the real ARM program in an
+**Version 0.1.1-beta. It has not run in a car yet.** Everything below was seen on a computer only: the real ARM program in an
 emulator, against stand-ins for the unit's own programs, its decoder, its display chip and an iPhone.
 
 ## What it does

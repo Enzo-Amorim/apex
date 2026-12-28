@@ -19,7 +19,6 @@ void touch_stack(int pages);                           /* before a function with
 
 /* ---- carplay.c ---- */
 void carplay_on(int place);                            /* PLACE_... Only in full view are touches passed on */
-void set_start_codes(u8 *p, u32 n);                    /* in place of each unit's length */
 int dipo_peek(u32 at, void *to, u32 n), dipo_poke(u32 at, const void *from, u32 n);      /* DiPO.exe's memory; its thread only */
 HANDLE dipo_process(void);
 extern u32 dipo_ui;                                    /* see places.ui */

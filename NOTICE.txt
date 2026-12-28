@@ -6,7 +6,8 @@ Experimental. Not affiliated with Volvo, Apple, or the authors named below, who 
 
 What comes from others
 
-* CarPlay Core by nis057489 (GPL 2), https://github.com/nis057489/Sensus-CarPlay-Core, commit cfc112a: everything that shows
+* CarPlay Core by nis057489 (GPL 2), https://github.com/nis057489/Sensus-CarPlay-Core, commit cfc112a, with the later
+  repairs of its commits 1b7d7b0 (by mazzarin), 178476d and fd22c50 (28 Dec 2026, in part): everything that shows
   CarPlay (core/, h264/, parts of tests/). It is made from Lysview by Zephyre195 (GPL 2) and has code of SensusAuto and
   SensusMirror by aaayd. Its own notice, which names all of them, is carplay-core.txt.
   Changed for Apex on 28 December 2026. Each changed file says at its top what was changed.

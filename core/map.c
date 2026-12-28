@@ -188,8 +188,7 @@ static void picture(u8 *p, u32 n, u32 now)
   h264_info i;
   if (!running) return;
   if (map_lost) { map_lost = 0; broken("a broken picture"); }
-  set_start_codes(p, n);
-  h264_look(&i, p, n);
+  h264_take(&i, p, n);
   if (!i.starts || i.bad) return;
   if (need_key && !(i.types & 1 << 5)) return;
   if (wants_key && asks) { LOG("[map] a whole picture came %u ms after it was asked for", now - asked_at); map_asking(0); }

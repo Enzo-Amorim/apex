@@ -213,7 +213,15 @@ static int aside_never;
 
 static int ours(u32 at) { return at == aside.at || at == aside.at + aside.room; }
 static void lead(volatile u32 *reg, u32 first, u32 second) { reg[0] = first; reg[1] = second; }      /* DSA0R, DSA1R: taken over by the chip between two pictures */
-void display_crashed(void) { if (aside.on) { lead(aside.reg, aside.was[0], aside.was[1]); aside.let_go = 1; } }      /* if the program goes on after all, show_thread() leads it aside again */
+/* The program is crashing, in whichever thread: the car's own is shown, and stays so while the crash is written down. Our threads run on meanwhile, so
+ * nothing is led aside for five seconds. If the program goes on after all, show_thread() does it again then. */
+static volatile u32 crashed;
+void display_crashed(void)
+{
+  crashed = GetTickCount() | 1;
+  __sync_synchronize();
+  if (aside.on) { lead(aside.reg, aside.was[0], aside.was[1]); aside.let_go = 1; }
+}
 
 static int in_use(int layer)
 {
@@ -272,6 +280,7 @@ static int aside_from(const plane *p, u8 *va, u32 at, u32 room, int layer, void 
   aside.reg = &REG((u32)p->n * 0x100 + 0x20);
   aside.was[0] = p->at; aside.was[1] = p->also;
   aside.note[1] = p->at; aside.note[2] = p->also; aside.note[3] = p->at ^ p->also; aside.note[0] = NOTE;
+  keep_mark(L"led", 1);                                /* see give_back() */
   aside.on = 1;
   LOG("[screen] output %d, plane %d is led from %x, %x to %s %d, %x", p->out, p->n, p->at, p->also, layer ? "layer" : "memory of our own", layer, at);
   return 1;
@@ -342,6 +351,7 @@ static void aside_end(void)
   }
   lead(aside.reg, aside.was[0], aside.was[1]);
   aside.on = 0;
+  keep_mark(L"led", 0);
   Sleep(40);                                           /* the last picture is on show until the chip has taken over the addresses */
   if (!taken_back()) memset(aside.va, 0, aside.room * 2 + 16); else memset(aside.note, 0, 16);
   unmap(aside.va);
@@ -370,7 +380,10 @@ static void aside_show(const plane *p, const u8 *y, const u8 *uv, int w, int h, 
   }
   if (paged) { has[aside.slot] = page_number; page_free(); }
   (void)*(volatile u32 *)(to + p->bytes - 4);          /* read back: all has arrived there */
+  if (crashed) return;
   lead(aside.reg, aside.at + (aside.slot ? aside.room : 0), aside.at + (aside.slot ? aside.room : 0));
+  __sync_synchronize();
+  if (crashed) { lead(aside.reg, aside.was[0], aside.was[1]); aside.let_go = 1; return; }      /* it came between the two lines before */
   aside.led = GetTickCount(); aside.leads++;
   if (p->hidden && aside.tries < 20 && !REG(ORDER[1])) {      /* shown only now that our picture is there. A car that hides it again and again has its reason */
     aside.shows++; aside.tries++;
@@ -390,6 +403,16 @@ static void put_back(void)
   }
 }
 
+/* An earlier start ended while the layer was led aside: the car's own comes back at once, and not only when something of ours is to be shown again.
+ * After a restart of the unit nothing is found, and nothing is done. */
+static int led_mark = -1;
+static void give_back(const plane *p, int n)
+{
+  for (int i = 0; i < n; i++) if (!p[i].middle && p[i].kind == ARGB8888 && !GROUP[p[i].out] && !p[i].also) led_before(&p[i], (p[i].bytes + 4095) & ~4095u);
+  if (n) keep_mark(L"led", 0);
+  led_mark = 0;
+}
+
 static DWORD show_thread(void *unused)
 {
   static plane p[MOST_PLANES];
@@ -398,11 +421,16 @@ static DWORD show_thread(void *unused)
   (void)unused;
   touch_stack(8);
   ready_plane = -1;
-  planes(p, 1);
+  int first = planes(p, 1);
+  for (int i = 0; led_mark && !first && i < 20 && !over; i++) { Sleep(100); first = planes(p, 1); }      /* just started: the display may not be set up yet */
+  if (led_mark) give_back(p, first);
   for (;;) {
     u32 t = GetTickCount();
     int show = to_show();
     if (!show) break;
+    if (crashed && !over) { if ((int)(t - crashed) < 5000) { Sleep(20); continue; } crashed = 0; }
+    if (show & SHOW_PAGE && !page_since) { page_since = t | 1; keep_mark(L"page-try", 1); }      /* before the page is painted for the first time: that may be what goes wrong */
+    if (page_since > 1 && (int)(t - page_since) > 60000) { page_since = 1; keep_mark(L"page-try", 0); }      /* a minute went well: that is not tried again in this run */
     if (t - window >= 10000) { window = t; aside.again = 0; aside.tries = 0; }      /* only a car that does it all the time is given way to */
     const u8 *y = 0, *uv = 0;
     unsigned newest = map_pictures;
@@ -412,8 +440,6 @@ static DWORD show_thread(void *unused)
     if (!y && !paged) { if (buffers || aside.on) put_back(); dim_shown = 0; Sleep(show & SHOW_PAGE ? 20 : 100); continue; }
     int now = (y ? SHOW_PHONE : 0) | (paged ? SHOW_PAGE : 0);
     if (now != was) { LOG("[screen] to show: %s", now == SHOW_PHONE ? "the iPhone's map" : now == SHOW_PAGE ? "our page" : "our page over the iPhone's map"); was = now; seen = newest - 1; last = t - 1000; cost = 0; }
-    if (paged && !page_since) { page_since = t | 1; keep_mark(L"page-try", 1); }
-    if (page_since > 1 && (int)(t - page_since) > 60000) { page_since = 1; keep_mark(L"page-try", 0); }      /* a minute went well: that is not tried again in this run */
     if (((y && seen != newest) || (paged && page_seen != page_number)) && t - last >= (y ? (u32)map_gap() : 30u) && t - last >= 2 * cost && (carplay_live != LIVE_YES || video_room() > (y ? 18 : 14))) { number++; last = t; seen = newest; page_seen = page_number; }
     int n = planes(p, 0);
     for (int i = 0; i < n; i++) {
@@ -480,7 +506,8 @@ void display_end(void) { over = 1; }
 void display_beat(u32 now)
 {
   static u32 ended;
-  if (display_state > 0 || !to_show()) { if (display_state > 0) ended = 0; return; }
+  if (led_mark < 0) led_mark = has_mark(L"led");
+  if (display_state > 0 || !(to_show() || led_mark)) { if (display_state > 0) ended = 0; return; }
   if (display_state == DISPLAY_NONE) {                 /* no screen that can be drawn on: looked for again every ten seconds */
     if (!ended) ended = now | 1;
     if ((int)(now - ended) < 10000) return;

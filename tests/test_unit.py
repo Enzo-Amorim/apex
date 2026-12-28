@@ -17,7 +17,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
-           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "cut", "page", "pageover", "pageslow", "pagebad", "laps", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "sametime"]
+           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "cut", "page", "pageover", "pageslow", "pagebad", "crash", "forced", "firstpaint", "laps", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "sametime"]
 if len(sys.argv) < 2 or sys.argv[1] not in STORIES + ["speed"]:              # speed: for test_speed.py
     with ThreadPoolExecutor(min(len(STORIES), os.cpu_count() or 1)) as pool:       # each story is a program of its own
         done = list(pool.map(lambda s: subprocess.run([sys.executable, __file__, s] + sys.argv[1:], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT), STORIES))
@@ -1590,6 +1590,44 @@ def pageover():
     press(6, 2); advance(1000); check("the map, and the iPhone is gone: the car's own", bytes(uc.mem_read(Dim.DU, 0x70000)) == Dim.before and props["now"] == 0, props)
 
 
+def inside(name, file):
+    """where a function of the program is that nothing outside calls: from the linker's list"""
+    for line in open(os.path.join(os.path.dirname(PKG), "unit", "apex.map"), errors="replace"):
+        m = re.match(r"\s*\w{4}:\w{8}\s+(\S+)\s+(\w{16})\s+(?:f )?(?:i )?(\S+)", line)
+        if m and (m[1], m[3]) == (name, file + ".c.o"): return int(m[2], 16)
+    raise SystemExit("no %s in %s.c" % (name, file))
+
+
+def the_cars(): return (u32(Dim.DU + 0x220) & ~15, u32(Dim.DU + 0x224) & ~15) == Dim.CAR
+
+
+def crash():
+    """a crash in some thread of the program, the painter's say. The others run on until the unit has ended it"""
+    Dim.begin(); start(); place(3); press(7, 4); press(6, 3); until(lambda: props["now"] == 2, 4000); advance(500); check("our page is there", not the_cars())
+    call(inside("display_crashed", "display") | 1); back_ = the_cars(); lost = None; then = now
+    while now < then + 4000 and lost is None:
+        advance(5)
+        if not the_cars(): lost = now - then
+    check("the car's own is back at once, and stays while the crash is written down", back_ and lost is None, (back_, lost))
+    advance(3000); check("if the program goes on after all, so does our page", not the_cars() and props["now"] == 2, props)
+    press(6, 0); advance(500); check("and the car's own comes back when it is chosen", bytes(uc.mem_read(Dim.DU, 0x70000)) == Dim.before and not os.path.exists(real(HOME + "data\\led")))
+
+
+def forced():
+    """the program was ended by force while our page was on: the layer is still led to its memory, with the note behind the pictures"""
+    Dim.begin(); room = (640 * 480 * 4 + 4095) & ~4095
+    w32(Dim.PIECE + 2 * room, 0x4E4F5445, Dim.CAR[0], Dim.CAR[1], Dim.CAR[0] ^ Dim.CAR[1]); w32(Dim.DU + 0x220, Dim.PIECE, Dim.PIECE); uc.mem_write(Dim.PIECE, b"\x33" * (640 * 480 * 4))
+    for name, text in (("settings", b"341\n"), ("page-try", b""), ("led", b"")): put(HOME + "data\\" + name, text)
+    start(); place(4); check("the next start gives the car its display back, though nothing of ours is to be shown", until(the_cars, 3000), (hex(Dim.shown()), props)); advance(2000)
+    check("and leaves it so", the_cars() and now_is("now", "bad") == (0, 1) and not os.path.exists(real(HOME + "data\\led")), props)
+
+
+def firstpaint():
+    """the first painting of our page may be what goes wrong: the mark has to be there before"""
+    seen = []; at = inside("dash_frame", "dash"); uc.hook_add(UC_HOOK_CODE, lambda *_: seen.append(os.path.exists(real(HOME + "data\\page-try"))), begin=at, end=at)
+    put(HOME + "data\\settings", b"301\n"); Dim.begin(); start(); place(3); advance(2000); check("the mark is there before the page is painted for the first time", bool(seen) and seen[0], seen[:4])
+
+
 class Unit:
     """the unit's own library for apps, QtVictoriaIF.dll: the car's position, its speed and its direction, twice a second each"""
     on, heard = False, {}
@@ -1669,5 +1707,5 @@ broken = [hex(a) for a, n in sizes.items() if bytes(uc.mem_read(a + n, 16)) != b
 check("no write behind a block of memory", not broken, broken)
 errors = [x for x in the_log().splitlines() if "ERROR" in x or " there is no " in x]
 if VERBOSE: print(the_log())
-check("no errors in the log but those expected", STORY in ("pagebad", "mapslow", "mapwrong", "mapdeaf", "mapother", "mapdown", "maptries", "sharedown", "sharetwice", "directstart", "broken", "silent", "busy", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused") or CASE == "map_new" or not errors, errors)
+check("no errors in the log but those expected", STORY in ("pagebad", "forced", "mapslow", "mapwrong", "mapdeaf", "mapother", "mapdown", "maptries", "sharedown", "sharetwice", "directstart", "broken", "silent", "busy", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused") or CASE == "map_new" or not errors, errors)
 sys.exit(1 if fails else 0)

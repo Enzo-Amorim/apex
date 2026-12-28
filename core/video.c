@@ -6,7 +6,9 @@
  * The map for the driver display (map_video.c) goes another way: the decoder thread decodes it on the processor (../h264), so that the unit's
  * decoder is the middle screen's alone. If that cannot be, or is not wanted (dim_chip), it goes the way above too.
  *
- * The parameter numbers and structures were read out of the unit's DLLs. Structures are arrays of 32-bit words here. */
+ * The parameter numbers and structures were read out of the unit's DLLs. Structures are arrays of 32-bit words here.
+ *
+ * Changed for Apex on 28 December 2026: the decoder's buffers do not go while a picture is copied out of one of them. */
 #include "internal.h"
 
 enum { STATE_LOADED = 1, STATE_IDLE = 2, STATE_RUN = 3, CMD_STATE = 0 };

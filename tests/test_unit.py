@@ -184,6 +184,7 @@ def call(fn, *args):
 
 
 # ---- the stand-ins ----
+class Slow: ms, until = 0, 0                          # what the unit's drawing takes: 0, as fast as it is asked
 work = dict.fromkeys(("wakes", "calls", "gl", "written", "uploaded", "looks", "log", "code", "redraws"), 0)      # what the program did, for speed()
 files, events, next_handle, locks, last_error, held, soon_done = {}, {}, 100, {}, 0, [], []
 props, links, timers, drawn, updates, tiles = {}, {}, {}, {}, 0, []
@@ -926,7 +927,7 @@ def advance(ms):
         for i, t in list(timers.items()):
             if t[1] <= now: t[1] = now + t[0]; w32(SCRATCH + 128, i); call(u32(u32(t[2]) + 24), t[2], SCRATCH + 128)
         while came: came -= 1; emit("came()")
-        if updates: updates = 0; emit("afterRendering()"); emit("frameSwapped()")
+        if updates and now >= Slow.until: updates = 0; Slow.until = now + Slow.ms; emit("afterRendering()"); emit("frameSwapped()")
         if ran and any(t.wake <= now or (t.on and t.on()) for t in threads) or born or pending: continue
         if now >= end: return
         soon = [end] + [t.wake for t in threads if t.wake > now] + [t[1] for t in timers.values() if t[1] > now] + [x[0] for x in soon_done]
@@ -1590,8 +1591,9 @@ def pageover():
 def pageslow():
     Dim.begin(); connected(); live(); press(7, 4); press(6, 3); until(lambda: props["now"] == 2, 4000); advance(1000)
     check("CarPlay has its pictures beside our page", re.search(r"\[speed\] a second: (59|60) came, (59|60) decoded, (59|60) drawn", (advance(11000), the_log())[1]), re.findall(r".*\[speed\].*", the_log())[-2:])
-    Decoder.delay = 25; advance(12000); Decoder.delay = 0
-    check("the middle screen falls behind: our page is painted less often", "a picture every 200 ms from now on" in the_log(), re.findall(r".*\[page\].*", the_log()))
+    Slow.ms = 70; advance(12000); Slow.ms = 0
+    check("the middle screen falls behind: our page is painted less often", "a picture every 200 ms from now on" in the_log() and "a picture is lost" not in the_log(), re.findall(r".*\[page\].*", the_log()))
+    advance(70000); check("and as often as before when that is over", bool(re.search(r"\[page\] a picture every 100 ms again", the_log())), re.findall(r".*\[page\].*", the_log()))
 
 
 def pagebad():

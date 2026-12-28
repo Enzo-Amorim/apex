@@ -84,5 +84,5 @@ void page_pace(int bad)
   static int good;
   if (!runs) { good = 0; gap = PAGE_GAP; return; }
   if (bad) { good = 0; if (gap < 800) { gap *= 2; LOG("[page] the middle screen falls behind: a picture every %u ms from now on", gap); } return; }
-  if (gap > PAGE_GAP && ++good >= 6) { good = 0; gap /= 2; }
+  if (gap > PAGE_GAP && ++good >= 6) { good = 0; gap /= 2; LOG("[page] a picture every %u ms again", gap); }
 }

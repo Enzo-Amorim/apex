@@ -15,7 +15,9 @@
  *   carplay_press();                     from your MouseArea's onPressed
  *   carplay_end();                       when your app ends: the unit gets its own size back
  *
- * Everything is C and may be called from the window's thread; none of it waits, except carplay_end (2 seconds at most) and log_sync. */
+ * Everything is C and may be called from the window's thread; none of it waits, except carplay_end (2 seconds at most) and log_sync.
+ *
+ * Changed for Apex on 28 December 2026: what the driver display shows is chosen by the app, and more counters. */
 #pragma once
 #include <ihu/ihu.h>
 #ifdef __cplusplus

@@ -1,4 +1,6 @@
-/* internal.h - what the files of the core share among themselves. Apps use carplay_core.h only. */
+/* internal.h - what the files of the core share among themselves. Apps use carplay_core.h only.
+ *
+ * Changed for Apex on 28 December 2026: the names of what is new in the other files. */
 #pragma once
 #include "carplay_core.h"
 #include "util.h"

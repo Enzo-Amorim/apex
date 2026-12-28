@@ -10,7 +10,9 @@
  * Everything is in memory: when the unit restarts, it is as it was. No file or setting of the unit is changed.
  *
  * All places and names below were read out of the programs of an IHU 3.2. Before anything is written, the code of the running DiPO.exe
- * is compared with those by a checksum; with one that is not in BUILDS, this does nothing. */
+ * is compared with those by a checksum; with one that is not in BUILDS, this does nothing.
+ *
+ * Changed for Apex on 28 December 2026: it wakes on news instead of every 4 ms, looks for the unit's programs right after a picture, touches go on sooner, times between pictures are logged. */
 #include "internal.h"
 #include "h264.h"
 

@@ -1,0 +1,22 @@
+Apex | CarPlay in full size, and a dashboard of our own behind the wheel, for Volvo Sensus head units (IHU 3.2)
+
+Copyright (C) 2026 Enzo Amorim, for what is new here. As a whole this program is free software under the GNU General
+Public License, version 2, see GPL-2.0.txt. It comes without any warranty. Its source code is offered where the program is.
+Experimental. Not affiliated with Volvo, Apple, or the authors named below, who have not seen or approved it.
+
+What comes from others
+
+* CarPlay Core by nis057489 (GPL 2), https://github.com/nis057489/Sensus-CarPlay-Core, commit cfc112a: everything that shows
+  CarPlay (core/, h264/, parts of tests/). It is made from Lysview by Zephyre195 (GPL 2) and has code of SensusAuto and
+  SensusMirror by aaayd. Its own notice, which names all of them, is carplay-core.txt.
+  Changed for Apex on 28 December 2026. Each changed file says at its top what was changed.
+* FFmpeg 7.1.6 by the FFmpeg developers, https://ffmpeg.org: its H.264 decoder, unmodified (third_party/ffmpeg),
+  under the GNU Lesser General Public License 2.1 or later: ffmpeg-COPYING.LGPLv2.1 and ffmpeg-CREDITS.
+* OpenIHU SDK by X119 and OpenIHU contributors (MIT): the start of the program, the small runtime, the build's tools: openihu.txt.
+* sensus-slint by AYastrebov, https://github.com/AYastrebov/sensus-slint, the files marked MIT: the program's shell, the guard
+  at the start, the car's position and clock (app/), adapted: sensus-slint-MIT.txt.
+* Dash, from sensus-apps by Enzo Amorim and contributors (MIT): the pages behind the wheel (dash/): dash-MIT.txt.
+* The letters of those pages: Inter, Noto Serif Display, Noto Serif JP, Barlow Condensed (SIL Open Font License 1.1): fonts-OFL.txt.
+
+The page on the centre screen asks for the typeface that the unit has. No vehicle software, no part of the unit's CarPlay
+program, no Qt library and no typeface of the car is included.

@@ -94,7 +94,7 @@ enum { COLLAPSED = 2, TILE = 3, FULL = 4 };              /* Layout.state */
 
 class ApexShell : public QObject {
 public:
-  explicit ApexShell(QQuickView *v) : QObject(0), view(v), last(), shown(false), changing(false), described(0), swaps(0), beats(0), seen(0), coming(0), height(0), size(0), settle(0), blank(0) {}
+  explicit ApexShell(QQuickView *v) : QObject(0), view(v), last(), shown(false), changing(false), described(0), swaps(0), beats(0), seen(0), coming(0), height(0), size(0), settle(0), blank(0), drawn_as() {}
   const QMetaObject *metaObject() const override { return &shell_meta; }
   int qt_metacall(QMetaObject::Call c, int id, void **a) override
   {
@@ -227,7 +227,8 @@ private:
     screen_hole(HOLE_X, HOLE_Y, place == PLACE_FULL && glue_button ? HOLE_R : 0);
     set("live", carplay_live);
     set("pictureHeight", there ? carplay_h : 0);
-    view->as<QQuickWindow>()->update();
+    int now[] = { place, last.x, last.y, last.w, h, size, glue_button, carplay_live };
+    if (memcmp(now, drawn_as, sizeof now)) { memcpy(drawn_as, now, sizeof now); view->as<QQuickWindow>()->update(); }      /* called often, and mostly nothing is new */
   }
 
   QQuickView *view;
@@ -238,6 +239,7 @@ private:
   int coming;                                            /* 1: the signal of a new picture is on its way */
   int height, size;                                      /* what main.qml leaves for the picture, 0: all; the picture that is on the screen, 0: none */
   int settle, blank;
+  int drawn_as[8];                                       /* see picture() */
 };
 
 static ApexShell *g_shell;

@@ -1,5 +1,7 @@
 /* convert.c - a row of a decoded picture (NV12, BT.601, 16 to 235) into blue, green, red and opaque, sixteen dots at a time with the processor's
- * vector unit: dot by dot the map behind the wheel took 23 ms for each picture. Compiled with -mfpu=neon, this file alone. From Lysview 2.0. */
+ * vector unit: dot by dot the map behind the wheel took 23 ms for each picture. Compiled with -mfpu=neon, this file alone. From Lysview 2.0.
+ *
+ * Changed for Apex on 28 December 2026: rows of a page of the app's own, and laying one over another. */
 #include <arm_neon.h>
 #include "internal.h"
 

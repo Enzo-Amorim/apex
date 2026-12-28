@@ -1,0 +1,65 @@
+# Apex
+
+CarPlay in full size on the centre screen of a Volvo Sensus head unit (IHU 3.2), and what you choose behind the wheel: the
+iPhone's own map, a sport page, a lap timer for track days, or the map with numbers over it.
+
+**Version 0.1.0-beta. It has not run in a car yet.** Everything below was seen on a computer only: the real ARM program in an
+emulator, against stand-ins for the unit's own programs, its decoder, its display chip and an iPhone.
+
+## What it does
+
+- **CarPlay** fills the app's place, by cable. The unit's own CarPlay program goes on talking with the iPhone; Apex asks it for
+  a larger picture and draws what comes.
+- **Behind the wheel**, chosen on the centre screen:
+  - *Auto*: the iPhone's map while a route is guided, else your page. While Volvo's own navigation guides, the car's own map.
+  - *iPhone's map*, or *Map + numbers*: a band with our numbers over the lower part of the map.
+  - *Sport, Track, Range, Trip, Compass*: pages drawn by us.
+  - *Car's own*: nothing of ours. This is how it starts.
+- **Track**: the start line goes where you are when you tap *Set start line here*. Laps, best lap, the gap to the best lap, the
+  most G so far.
+
+The car's dials, warning lights and speed are drawn by another computer. Apex cannot change or cover them.
+
+## Before you use it
+
+- Try it parked. On a public road the choice of page is made before you drive.
+- The G values are worked out from speed and turn rate, or from the position. They come late, and are no measuring instrument.
+- Lap times rest on about two positions a second. How exact they are in a car is not known.
+- Use one app of this kind at a time: close Lysview, CarPlay Full and Dash first.
+- Driver Display Information has to be on *Show map*.
+- If the unit freezes: hold the home button under the centre screen for about 20 seconds.
+
+## What it changes in the unit
+
+Nothing that stays. The larger picture is a change in the memory of the unit's running CarPlay program. The pictures behind the
+wheel come from memory of our own, to which two registers of the display chip are pointed; the car's own map is not drawn over.
+A restart undoes all of it. No firmware, no settings, and nothing starts with the car.
+
+If our page ends badly within its first minute, the next start leaves the driver display alone and says so.
+
+## Why another CarPlay app
+
+It stands on [CarPlay Core](https://github.com/nis057489/Sensus-CarPlay-Core), which stands on
+[Lysview](https://github.com/Zephyre195/lysviewv2.0). Different here:
+
+- **A crash is fixed.** When the iPhone is connected again while a picture is being copied, the decoder's memory went away under
+  the copy. Lysview 2.0.2 ended this way in our car. `tests/test_unit.py cut` plays it: the old code fails, this one passes.
+- **Less waiting.** A picture is noticed when it comes and not at the next look every 4 ms, a touch goes on after 4 ms at most
+  instead of 8, and the search for the unit's programs no longer falls between two pictures.
+- **Our page gives way.** It is painted on a thread behind CarPlay's, only what is new is written, and it slows down when
+  the centre screen falls behind.
+- `data\out\view-*.log` says how fast it was: `[speed]` the pictures that came, were decoded and drawn, `[delay]` from coming
+  to drawn.
+
+## Build and test
+
+    make -j6 pkg                       # clang, lld, python3: build/pkg, the folder as it sits on the unit
+    python3 tests/test_unit.py         # the ARM program in an emulator (unicorn), about two minutes
+    python3 tests/test_page.py         # the page on the centre screen (PySide6, or PySide2)
+    make -C dash test                  # the pages behind the wheel
+    python3 tools/release.py           # the package and an index entry in build/release; it puts nothing online
+
+## Licence
+
+GPL 2, as CarPlay Core and Lysview are. The parts that are ours alone, `app/` and `dash/`, are also under the MIT licence.
+[NOTICE.txt](NOTICE.txt) names everyone whose work is in here. Not affiliated with Volvo or Apple.

@@ -17,6 +17,6 @@ shutil.copy("build/unit/" + exe[0], out)
 for name in ("app_pane", "icon", "mini", "tile_icon"): shutil.copy("assets/%s.png" % name, out)
 os.makedirs(out + "/licenses")
 for source, name in (("LICENSE", "GPL-2.0.txt"), ("NOTICE.txt", "NOTICE.txt"), ("NOTICE-carplay-core.txt", "carplay-core.txt"), ("vendor/openihu-sdk/LICENSE", "openihu.txt"),
-                     ("third_party/ffmpeg/COPYING.LGPLv2.1", "ffmpeg-COPYING.LGPLv2.1"), ("third_party/ffmpeg/CREDITS", "ffmpeg-CREDITS"), ("dash/LICENSE", "dash-MIT.txt")):
-    if os.path.exists(source): shutil.copy(source, out + "/licenses/" + name)
+                     ("third_party/ffmpeg/COPYING.LGPLv2.1", "ffmpeg-COPYING.LGPLv2.1"), ("third_party/ffmpeg/CREDITS", "ffmpeg-CREDITS"), ("dash/LICENSE", "dash-MIT.txt"), ("app/LICENSE-sensus-slint", "sensus-slint-MIT.txt"), ("licenses/fonts-OFL.txt", "fonts-OFL.txt")):
+    shutil.copy(source, out + "/licenses/" + name)
 subprocess.check_call([sys.executable, "tools/manifest.py", "app.conf", out])

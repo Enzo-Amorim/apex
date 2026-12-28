@@ -6,7 +6,9 @@
  * Everything runs on carplay.c's thread and is in memory only: when the unit restarts, it is as it was. The code stays in DiPO.exe when
  * the app ends, as the iPhone is connected with it; the next start finds it there. Before anything is written, the places of DipoClient.dll
  * that it depends on are compared with those of an IHU 3.2. If the iPhone cannot connect with it three times, or the unit went
- * down twice right after it had connected, it is turned off by itself. Nothing of this runs before dim_map() is called. */
+ * down twice right after it had connected, it is turned off by itself. Nothing of this runs before dim_map() is called.
+ *
+ * Changed for Apex on 28 December 2026: display.c decides what is shown. */
 #include "internal.h"
 #include "h264.h"
 #include "inside.h"

@@ -17,7 +17,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
-           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "cut", "page", "pageover", "pageslow", "pagebad", "crash", "forced", "firstpaint", "badtwice", "leftover", "paintover", "slidebutton", "atonce", "laps", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "sametime", "twice", "twice_word", "lateend", "queuelock"]
+           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "cut", "page", "pageover", "pageslow", "pagebad", "crash", "forced", "firstpaint", "badtwice", "leftover", "paintover", "slidebutton", "atonce", "laps", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "sametime", "twice", "twice_word", "lateend", "queuelock", "firstask", "firstask60"]
 if len(sys.argv) < 2 or sys.argv[1] not in STORIES + ["speed"]:              # speed: for test_speed.py
     with ThreadPoolExecutor(min(len(STORIES), os.cpu_count() or 1)) as pool:       # each story is a program of its own
         done = list(pool.map(lambda s: subprocess.run([sys.executable, __file__, s] + sys.argv[1:], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT), STORIES))
@@ -1264,6 +1264,20 @@ def camera_twice(word):
         if not until(lambda: props["live"] == 2 and Car.stream, 6000): bad.append((ms, "CarPlay does not come back", props["live"])); live()
         if Car.asked_menu: bad.append((ms, "the menu is asked for the car's own page, which ends the app")); Car.asked_menu.clear()
     check("the camera keeps the screen, and CarPlay comes back by itself after it", not bad, bad)
+
+
+def first_ask(behind):
+    """the app has not said a word yet, and the camera comes on as it asks for the first time. DiPO.exe is a little behind with the menu's word"""
+    connected(); Car.menu(6); advance(3000); press(2, 1)
+    for _ in range(6000):                                       # to the millisecond: the word has to come while say() waits its 5 ms for the queue
+        if "asking the phone for its screen" in the_log(): break
+        advance(1)
+    Car.menu(0); Car.busy = now + behind; advance(3000)
+    check("DiPO.exe %d ms behind: the camera keeps the screen" % behind, Car.get(Car.SCREEN + 0x1C) in (1, 2) and not Car.stream and not Car.asked_menu, (Car.get(Car.SCREEN + 0x1C), Car.stream, Car.asked_menu))
+
+
+def firstask(): first_ask(15)
+def firstask60(): first_ask(60)
 
 
 def twice(): camera_twice(6)

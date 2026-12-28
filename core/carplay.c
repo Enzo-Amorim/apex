@@ -205,7 +205,7 @@ static int find_calls(void)
 /* 1: the lock is ours. That is so with 0x80 too: a program ended while it had it. Taken for a failure, it would stay locked for all others. */
 static int locked(HANDLE it, u32 ms) { u32 r = WaitForSingleObject(it, ms); return r == 0 || r == 0x80; }
 
-static u32 our_word;                                   /* what say() said last */
+static u32 our_word = 99;                              /* what say() said last; 0 would be the camera's word */
 /* 1: the menu has just said something that DiPO.exe has not come to yet: the word in the queue is neither ours nor the one that is noted. Only once
  * for each: a word that is still there at the next question has been taken in, or passed over. */
 static int unheard(u32 noted)

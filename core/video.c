@@ -32,7 +32,7 @@ typedef char omx_check[__builtin_offsetof(omx, command) == 0x14 && __builtin_off
 static struct { int w, h, x, y, cw, ch; } want, now;       /* now: what the open decoder was opened for */
 static volatile int asked, wanted;                     /* asked: counts video_start and video_stop; wanted: 1 after a start */
 static lock lk;
-static HANDLE work, room, state_event, filled_event, shut_event;
+static HANDLE work, room, state_event, filled_event, shut_event, taken_event;
 static volatile int shut_for;                          /* up to which of `asked` the decoder has been closed */
 volatile unsigned video_pictures;
 void (*volatile video_came)(void);
@@ -99,6 +99,7 @@ extern int omx_open;
 #endif
 static omx *dec;
 static volatile u32 at_state;
+static volatile int taking;                            /* taker() works on one of the decoder's buffers: they may not go. Set and looked at with the lock */
 static volatile int broken;                            /* errors since the last picture */
 #define PORT_WORDS 24
 static u32 port[2][PORT_WORDS];
@@ -207,10 +208,18 @@ static int shut(void)
   lock_out(&lk);
   screen_buffers_gone();
 #endif
+  /* taker() may be copying out of a buffer right now, for some 15 ms. If the buffers go meanwhile, the program ends: this is what closed Lysview in a
+   * car when the iPhone was connected again. So nothing new is begun, and what has begun is waited for, before the decoder is told anything. */
+  lock_in(&lk); picture_mode = 0; lock_out(&lk);
+  for (u32 t = GetTickCount(), told = 0; ; ) {
+    lock_in(&lk); int still = taking; lock_out(&lk);
+    if (!still) break;
+    if (!told && GetTickCount() - t > 2000) { told = 1; LOGE("[video] a picture is still being taken over after two seconds"); log_sync(); }
+    WaitForSingleObject(taken_event, 20);
+  }
   LOG("[video] closing the decoder, %u pictures were given to it, %u kB", fed, fed_bytes >> 10);
   if (at_state == STATE_RUN && !go_to(STATE_IDLE, "idle")) reached(STATE_IDLE, "idle");
   if (at_state == STATE_IDLE) go_to(STATE_LOADED, "loaded");
-  lock_in(&lk); picture_mode = 0; lock_out(&lk);
   for (int i = 0; i < MOST; i++) {
     if (in_all[i]) dec->release(dec, first_port, in_all[i]);
     if (out_all[i]) dec->release(dec, first_port + 1, out_all[i]);
@@ -640,9 +649,10 @@ static DWORD taker(void *unused)
     for (;;) {
       omx_buffer *b = 0;
       int run;
-      lock_in(&lk); if (back_out != back_in) b = out_all[back[back_out++ % 64]]; run = picture_mode; lock_out(&lk);
+      if (taking) { lock_in(&lk); taking = 0; lock_out(&lk); SetEvent(taken_event); }      /* done with the one before */
+      lock_in(&lk); if (back_out != back_in) b = out_all[back[back_out++ % 64]]; run = picture_mode; taking = b && run; lock_out(&lk);
       if (b) { if (run) refill(b); continue; }
-      lock_in(&lk); run = picture_mode; if (out_got != out_put) b = out_full[out_got++ % 64]; lock_out(&lk);
+      lock_in(&lk); run = picture_mode; if (out_got != out_put) b = out_full[out_got++ % 64]; taking = b && run; lock_out(&lk);
       if (!b) break;
       if (!run) continue;
       if (b->filled) {
@@ -696,7 +706,7 @@ static void threads(void)
 {
   if (work) return;
   lock_init(&lk);
-  room = CreateEventW(0, 0, 0, 0); state_event = CreateEventW(0, 0, 0, 0); filled_event = CreateEventW(0, 0, 0, 0); shut_event = CreateEventW(0, 0, 0, 0); work = CreateEventW(0, 0, 0, 0);
+  room = CreateEventW(0, 0, 0, 0); state_event = CreateEventW(0, 0, 0, 0); filled_event = CreateEventW(0, 0, 0, 0); shut_event = CreateEventW(0, 0, 0, 0); taken_event = CreateEventW(0, 0, 0, 0); work = CreateEventW(0, 0, 0, 0);
 #ifdef SECOND
   thread_start("map decoder", decoder, 0, 256 * 1024, 252);      /* after all that the middle screen needs, Qt's drawing (251) too */
   thread_start("map pictures", taker, 0, 128 * 1024, 252);

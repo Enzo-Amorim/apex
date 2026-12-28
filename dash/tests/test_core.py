@@ -5,7 +5,8 @@ the lap timer.
 
     python3 tests/test_core.py              after `make pc`; the exit code is 1 if a check fails
     python3 tests/test_core.py track pages  only these parts, so that some can run side by side: pictures, sport, motion,
-                                            track (the lap timer), pages (the two track-day pages)
+                                            quick (G and speed from the quick messages), track (the lap timer), pages (the two
+                                            track-day pages)
 
 A pass says that the program does what we mean it to do. No car took part."""
 import ctypes as C
@@ -774,7 +775,317 @@ def pages():
         check("the made-up drive says DEMO, and nothing of it is left after it (%s)" % ("track" if page == D.PAGE_TRACK else "over"), count(a, INK, box) > 600 and count(b, GREEN) == 0 == count(b, INK, box) and d.c.dash_laps() == 0 and not d.laps().has_most, (count(a, INK, box), count(b, INK, box)))
 
 
+# ---------------------------------------------------------------- the quick messages, against a car that is worked out here
+class Road:
+    """A car on a road, in steps of 5 ms, and what its unit makes of it. ahead(t) and side(t): the G that the driver wants
+    at that second, side above 0 to the right; a car follows no quicker than JERK. speed: at the start, below 0 backwards.
+    Nothing of this is taken from what is tested: the wheels give a pulse every 2 cm, the pulses of each block of time are
+    counted, and a low-pass of the second order (0.3626 Hz, damping 0.704; faster: so many times that) makes the speed of it."""
+    DT, JERK, PULSE, F0, DAMP = 0.005, 4.0, 0.02, 0.3626, 0.704
+
+    def __init__(self, seconds, speed=0.0, ahead=lambda t: 0.0, side=lambda t: 0.0, course=80.0):
+        self.v, self.ahead, self.side, self.turn, self.far, self.course = [], [], [], [], [], []
+        v, a, far, way, back = speed, ahead(0), 0.37, course, speed < 0
+        self.start = far
+        for k in range(int(seconds / self.DT)):
+            t = k * self.DT
+            a += max(-self.JERK * self.DT, min(self.JERK * self.DT, ahead(t) - a))
+            was = v
+            v += a * 9.81 * self.DT
+            if (v > 0 if back else v < 0): v = 0.0                          # the brakes stop it, and hold it
+            turn = side(t) * 9.81 / v * 57.29578 if abs(v) > 0.5 else 0.0
+            way += turn * self.DT
+            far += (was + v) / 2 * self.DT
+            for to, x in ((self.v, v), (self.ahead, (v - was) / self.DT / 9.81), (self.side, side(t) if turn else 0.0), (self.turn, turn), (self.far, far), (self.course, way)): to.append(x)
+        self.seconds = seconds
+
+    def told(self, every=0.1, faster=1.0, block=None):
+        """each block of time: when it ended, the speed in steps of 10 mm/s, the mean turn rate, the direction at its end.
+        every: how often it tells; the unit's own blocks are 100 ms whatever that is"""
+        n, out = int(round((block or 0.1) / self.DT)), []
+        w = 2 * math.pi * self.F0 * faster
+        k = w * n * self.DT / 2                                              # the low-pass, by the bilinear rule
+        b, a1, a2 = k * k / (1 + 2 * self.DAMP * k + k * k), 2 * (k * k - 1) / (1 + 2 * self.DAMP * k + k * k), (1 - 2 * self.DAMP * k + k * k) / (1 + 2 * self.DAMP * k + k * k)
+        x1 = x2 = y1 = y2 = self.v[0]
+        under = 0.0
+        at = math.floor(self.start / self.PULSE)
+        for i in range(n - 1, len(self.v), n):
+            p = math.floor(self.far[i] / self.PULSE)
+            x = (p - at) * self.PULSE / (n * self.DT)
+            y = b * (x + 2 * x1 + x2) - a1 * y1 - a2 * y2
+            under = under + y if p == at and y * self.v[0] < 0 or p == at and y < 0 <= self.v[0] else 0.0
+            if p == at and (abs(y) < 0.002 or abs(under) > 0.02): x = x1 = y = y1 = 0.0        # it stands: the low-pass is emptied, also when it swings through 0
+            x2, x1, y2, y1, at = x1, x, y1, y, p
+            turn = sum(self.turn[i - n + 1:i + 1]) / n if p != at or x or y else 0.0
+            out.append(((i + 1) * self.DT, math.trunc(y * 100) / 100, round(turn, 3), self.course[i]))
+        step = every / (n * self.DT)
+        return [out[int(j * step)] for j in range(int(len(out) / step))] if step > 1.01 else out
+
+
+class Drive:
+    """the same road told to the page in both ways, and what the page shows: every 20 ms the G that stand there"""
+
+    def __init__(self, road, quick, page=D.PAGE_OVER, every=0.1, jitter=0.02, frame=0.1, seed=1, faster=1.0, right=1, noise=0.03, skip=lambda t: False, twice=0.0, wild=(), start=1000, slow=True, keep=None, miles=False):
+        rng, self.d = random.Random(seed), keep or D.Dash(miles)
+        d = self.d
+        if not keep: d.command(D.CMD_PAGE, page); d.gps = "asked"; d.ticks = start; d.beat()
+        news, first = [], rng.uniform(0, 0.1)
+        told, begun = road.told(0.1, faster), d.ticks
+        if slow:
+            for t, v, _, c in told[int(rng.uniform(0, 5))::5]: news.append((t + 0.01 + rng.uniform(0, 0.03), "slow", abs(round(v * 3.6) / 3.6), round(c, 1) % 360))
+        if quick:
+            for k, (t, v, w, _) in enumerate(road.told(every, faster, min(every, 0.1))):
+                if skip(t): continue
+                at = t + 0.01 + rng.uniform(0, jitter)
+                w = (w + rng.gauss(0, noise)) * right if w or v else 0.0
+                for when, dv, dw in wild:
+                    if t <= when < t + every - 1e-6: v, w = v if dv is None else dv, w if dw is None else dw
+                news.append((at, "quick", v, w))
+                if rng.random() < twice: news.append((at + rng.choice((0, 0.001, 0.008)), "quick", v, w))
+        news += [(first + k * frame + rng.uniform(0, 0.012), "frame", 0, 0) for k in range(int((road.seconds - first) / frame))]
+        self.side, self.ahead, self.speed, self.grip, self.frames, self.has, side, ahead, speed, step = [], [], [], [], [], [], 0.0, 0.0, 0.0, 0
+        for t, what, a, b in sorted(news):
+            while step * 0.02 < t: self.side.append(side); self.ahead.append(ahead); self.speed.append(speed); step += 1
+            d.ticks = begun + int(round(t * 1000))
+            if what == "slow": d.c.dash_motion(d.ticks & 0xFFFFFFFF, a, b)
+            elif what == "quick": d.quickly(d.ticks, a, b)
+            else:
+                d.c.dash_frame(d.ticks & 0xFFFFFFFF, None)
+                car = now_g(); side, ahead, speed = car.side, car.ahead, car.speed
+                self.grip.append(car.grip); self.has.append(car.has); self.frames.append((t, side, ahead, speed))
+        self.most = d.laps()
+
+
+def lateness(road, truth, shown, begin=1.0):
+    """by how many seconds the shown curve has to be moved to fit the true one best, the error that is left then, and the error as it is seen (rms)"""
+    def off(late):
+        n, s = 0, 0.0
+        for k in range(int(begin / 0.02), len(shown)):
+            i = int(round((k * 0.02 - late) / road.DT))
+            if 0 <= i < len(truth): n += 1; s += (shown[k] - truth[i]) ** 2
+        return (s / n) ** 0.5
+    best = min((off(k * 0.1), k * 0.1) for k in range(-2, 28))
+    best = min((off(best[1] + k * 0.02), best[1] + k * 0.02) for k in range(-5, 6))
+    return best[1], best[0], off(0.0)
+
+
+def ramp(*points):
+    """steps from one value to the next: (from this second, this value)"""
+    return lambda t: [v for at, v in points if at <= t][-1]
+
+
+def soft(*points):
+    """straight from one to the next"""
+    def at(t):
+        for (t0, a), (t1, b) in zip(points, points[1:]):
+            if t0 <= t < t1: return a + (b - a) * (t - t0) / (t1 - t0)
+        return points[-1][1]
+    return at
+
+
+LAUNCH = soft((0, 0), (3, 0), (3.3, .62), (5.5, .6), (8, .42), (10.5, .3), (11, 0), (14, 0))
+ROADS = {"launch": ("ahead", lambda: Road(14, 0, LAUNCH)), "hard braking": ("ahead", lambda: Road(12, 38, ramp((0, 0), (4, -.95), (12, 0)))), "braking": ("ahead", lambda: Road(12, 40, ramp((0, 0), (4, -.9), (6.6, 0)))), "short braking": ("ahead", lambda: Road(12, 40, ramp((0, 0), (4, -.7), (4.9, 0)))), "lift-off": ("ahead", lambda: Road(14, 22, ramp((0, 0), (2, .15), (6, -.12), (10, .05)))),
+         "slalom": ("side", lambda: Road(16, 17, side=lambda t: .75 * math.sin(2 * math.pi * t / 3.2) * min(1, t / 2))), "long bend": ("side", lambda: Road(16, 22, side=soft((0, 0), (3, 0), (4, .6), (11, .6), (12, 0), (16, 0))))}
+
+
+def quick():
+    print("-- the quick messages: ten times a second turn rate and fine speed")
+    span = lambda a: "%.2f to %.2f" % (min(a), max(a))
+    mean = lambda a: sum(a) / len(a)
+
+    # how late, and how wrong: the way it was until now beside the new one, eight times each with other moments and jitter
+    print("      %-15s %-7s %-22s %-22s %-22s" % ("", "", "late, s", "error left when moved", "error as it is seen, g"))
+    late, seen = {}, {}
+    for name, (what, make) in ROADS.items():
+        road = make()
+        for new in (0, 1):
+            x = [lateness(road, getattr(road, what), getattr(Drive(road, new, seed=k), what)) for k in range(8)]
+            late[name, new], seen[name, new] = [a for a, _, _ in x], mean([c for _, _, c in x])
+            print("      %-15s %-7s %-22s %-22s %-22s" % (name, "new" if new else "old", "%s, mean %.2f" % (span(late[name, new]), mean(late[name, new])), "%.3f" % mean([b for _, b, _ in x]), "%.3f" % seen[name, new]))
+    for name in ("slalom", "long bend"): check("%s: G to the side is at most 0.35 s late (%s)" % (name, span(late[name, 1])), max(late[name, 1]) <= 0.35)
+    for name in ("launch", "braking", "short braking", "hard braking"):
+        check("%s: at most 0.5 s late on average (%s)" % (name, span(late[name, 1])), mean(late[name, 1]) <= 0.5 and max(late[name, 1]) <= 0.54, late[name, 1])
+    check("and in every one of them what is seen is nearer to the truth than before, by half or more; in a braking of 0.9 s, half of which is over before it is seen, by a sixth", all(seen[n, 1] < (.85 if n == "short braking" else .52) * seen[n, 0] for n in ROADS), {n: (round(seen[n, 0], 3), round(seen[n, 1], 3)) for n in ROADS})
+
+    # straight on. The pulses of the wheels beat against the 100 ms: some speeds are noisier than others, so all of them are tried
+    out = []
+    for k in range(60):
+        x = Drive(Road(16, 14 + k * 0.01), 1, seed=k)
+        a = [f[2] for f in x.frames if f[0] > 3]
+        out.append((rms(a), max(map(abs, a)), max(abs(f[1]) for f in x.frames), max(x.most.brake, x.most.pull)))
+    check("straight on at 60 speeds: noise under 0.03 g (rms %.3f in the middle, %.3f at the worst speed; the largest value %.3f), and none of it is a record" % (mean([o[0] for o in out]), max(o[0] for o in out), max(o[1] for o in out)),
+          max(o[0] for o in out) < 0.03 and max(o[1] for o in out) < 0.045 and max(o[2] for o in out) < 0.02 and max(o[3] for o in out) < 0.02, max(out))
+    x = Drive(Road(10, 0), 1)
+    check("standing still there is no G at all", all(s == a == v == 0 for _, s, a, v in x.frames) and not x.d.c.sport_sprint_ms())
+    road = Road(12, 20, ramp((0, 0), (4, -.9), (20, 0)))
+    stands = next(i for i, v in enumerate(road.v) if v == 0) * Road.DT
+    x = [max(abs(f[2]) for f in Drive(road, 1, seed=k).frames if f[0] > stands + 1.5) for k in range(4)] + [max(f[2] for f in Drive(road, 1, seed=k).frames) for k in range(4)]
+    check("a hard stop is over 1.5 s after it stands (%.3f g), and is never told as a pull (%.3f g)" % (max(x[:4]), max(x[4:])), max(x[:4]) < .02 and max(x[4:]) < .06, x)
+    back = Road(12, -4, side=lambda t: -.1 * min(1, max(0, t - 3)))
+    x = Drive(back, 1)
+    check("reversing: the side is right, and the speed has no sign", abs(x.frames[-1][1] + .1) < .01 and abs(x.frames[-1][3] - 4) < .1, x.frames[-1])
+    for name, road in (("a crawl", Road(8, 1.2, side=lambda t: .05)), ("just over 5 km/h", Road(8, 1.6, side=lambda t: .05))):
+        side = Drive(road, 1).frames[-1][1]
+        check("a bend at %s (%.1f km/h): %s" % (name, road.v[0] * 3.6, "no G to the side" if road.v[0] < 1.39 else "there is"), side == 0 if road.v[0] < 1.39 else abs(side - .05) < .01, side)
+
+    # is the low-pass of the car another than the one we undo, it must not run away
+    for faster in (0.77, 1.3):
+        out = {n: (Drive(ROADS[n][1](), 1, faster=faster), ROADS[n]) for n in ("launch", "braking")}
+        l = {n: lateness(r[1](), getattr(r[1](), r[0]), getattr(x, r[0]))[0] for n, (x, r) in out.items()}
+        top = {n: max(abs(f[2]) for f in x.frames) / (0.62 if n == "launch" else 0.9) for n, (x, r) in out.items()}
+        check("were the car's low-pass 30 %% %s: %.2f and %.2f s late, the peak %.2f and %.2f times the true one, and calm again after it" % ("faster" if faster > 1 else "slower", l["launch"], l["braking"], top["launch"], top["braking"]),
+              max(l.values()) < 0.72 and max(top.values()) < 1.5 and all(abs(x.frames[-1][2]) < 0.04 for x, _ in out.values()), (l, top))
+
+    # five to twenty a second, early and late ones, missing ones, some twice, and a clock that runs over
+    for every in (0.05, 0.0667, 0.1, 0.15, 0.2):
+        out = {}
+        for name in ("launch", "braking", "slalom"):
+            what, road = ROADS[name][0], ROADS[name][1]()
+            out[name] = []
+            for k in range(4):
+                rng = random.Random(k)
+                out[name].append(lateness(road, getattr(road, what), getattr(Drive(road, 1, every=every, jitter=min(.03, .4 * every), skip=lambda t: rng.random() < .1, twice=.1, seed=k), what)))
+        l, e = {n: max(a[0] for a in v) for n, v in out.items()}, {n: max(a[1] for a in v) for n, v in out.items()}
+        most = 0.58 if every <= 0.1 else 0.66 if every < 0.2 else 0.9
+        check("%2.0f a second, up to %.0f ms late, one of ten missing and one of ten twice: launch %.2f, braking %.2f, slalom %.2f s late at the worst" % (1 / every, min(30, 400 * every), l["launch"], l["braking"], l["slalom"]),
+              l["launch"] <= most and l["braking"] <= most and l["slalom"] <= .35 and max(e.values()) < (0.15 if every < 0.2 else 0.27), (l, e))
+    road = ROADS["braking"][1]()
+    a, b = Drive(road, 1), Drive(road, 1, start=0x100000000 - 5000)
+    check("the unit's clock may run over", a.frames == b.frames)
+
+    # what is wrong goes past
+    straight, bad = Road(12, 20), []
+    for what, wild in [("a speed of %s" % v, [(6.0, v, None)]) for v in (0.0, -20.0, 19.8, 20.1, 20.2, 20.4, 21.0, 25.0, 60.0, 5000.0, float("nan"))] + [("a turn of %s" % w, [(6.0, None, w)]) for w in (10.0, 40.0, -60.0, 190.0, 900.0, float("nan"))] + [("both", [(6.0, 30.0, 40.0)])]:
+        for twice in (0, 1):
+            x = Drive(straight, 1, wild=wild, twice=twice)
+            m = x.most
+            if max(m.right, m.left, m.brake, m.pull) > .04 or not all(f[1] == f[1] and abs(f[1]) < 1.51 and abs(f[2]) < 1.51 for f in x.frames) or abs(x.frames[-1][2]) > .02: bad.append((what, twice, m.right, m.left, m.brake, m.pull))
+    check("one wild message, whatever is in it and also if it comes twice, is no record and is over soon", not bad, bad)
+    far = {(w, twice): max(abs(f[1]) for f in Drive(straight, 1, wild=[(6.0, None, w)], twice=twice).frames) for w in (16.0, 40.0, -60.0, 190.0) for twice in (0, 1)}
+    check("and a turn rate that is wild by more than half a g is not even shown", max(far.values()) < .04, far)
+    d = Drive(straight, 1, page=D.PAGE_SPORT, wild=[(6.0, None, 13.0)]).d
+    best = [read(d.frame()[0], "0.0", 448, 399, 44)]
+    d = Drive(Road(12, 20, side=lambda t: .52), 1, page=D.PAGE_SPORT).d
+    best.append(read(d.frame()[0], "0.0", 448, 399, 44))
+    check("nor is it the best corner of the sport page; a real one is", best == ["0.0", "0.5"], best)
+    x = Drive(straight, 1, wild=[(6.0 + k * .1, 60.0, None) for k in range(60)])
+    check("a speed that jumps and stays there is another source: no G comes of it", max(abs(f[2]) for f in x.frames) < .02 and abs(x.frames[-1][3] - 60) < .1, max(abs(f[2]) for f in x.frames))
+    rec = {n: [(Drive(ROADS[n][1](), 1, seed=k).most, .62 if n == "launch" else .95 if n == "hard braking" else .7 if n == "short braking" else .9) for k in range(6)] for n in ("launch", "braking", "short braking", "hard braking")}
+    part = {n: [(m.pull if n == "launch" else m.brake) / true for m, true in v] for n, v in rec.items()}
+    check("the hardest pull and braking that are kept are the true ones to a tenth: " + ", ".join("%s %s" % (n, span(v)) for n, v in part.items()), all(.9 < p < 1.1 for v in part.values() for p in v), part)
+    road = Road(12, 30, ramp((0, 0), (4, -1), (4.7, -.5), (8, 0)))
+    x = [Drive(road, 1, seed=k).most.brake for k in range(8)]
+    check("also that of a braking that eases off after 0.7 s: %s of 1.00" % span(x), all(.9 < b < 1.1 for b in x), x)
+    road = ROADS["slalom"][1]()
+    m = Drive(road, 1).most
+    check("and so are the corners", abs(m.right - max(road.side)) < .05 and abs(m.left + min(road.side)) < .05, (m.right, m.left))
+
+    # it stops, and it comes back
+    road = Road(24, 25, side=soft((0, 0), (2, 0), (3, .5), (24, .5)), ahead=ramp((0, 0), (4, .05)))
+    for gap in (0.6, 5.0):
+        x, old = Drive(road, 1, skip=lambda t: 9 < t < 9 + gap), Drive(road, 0)
+        step = max(abs(b[1] - a[1]) for a, b in zip(x.frames, x.frames[1:]) if a[0] > 4)
+        quick_bit = [t for (t, *_), h in zip(x.frames, x.has) if h & D.HAS["grip"] and t > 8]
+        pause = max(b - a for a, b in zip(quick_bit, quick_bit[1:]))
+        after = [abs(a[1] - b[1]) for a, b in zip(x.frames, old.frames) if 11 < a[0] < 13.8]
+        if gap < 1: check("%.1f s without a message: nothing changes" % gap, pause < .13 and step < .05, (pause, step))
+        else: check("after 0.7 s without a message it is as it was before there were any, without a jump, and with the next one it is quick again", 4 < pause < 5 and step < .06 and max(after) < .01, (pause, step, max(after)))
+    brake = Road(14, 40, ramp((0, 0), (5, -.6)))
+    x = Drive(brake, 1, skip=lambda t: 7 < t < 12)
+    y = Drive(brake, 1, skip=lambda t: t < 7)
+    check("also in the middle of braking", max(abs(b[2] - a[2]) for a, b in zip(x.frames, x.frames[1:]) if 7.2 < a[0] < 10) < .1 and max(abs(b[2] - a[2]) for a, b in zip(y.frames, y.frames[1:]) if 6.5 < a[0] < 10) < .2, (max(abs(b[2] - a[2]) for a, b in zip(x.frames, x.frames[1:]) if 7.2 < a[0] < 10), max(abs(b[2] - a[2]) for a, b in zip(y.frames, y.frames[1:]) if 6.5 < a[0] < 10)))
+    y = Drive(Road(12, 20, side=ramp((0, 0), (6, .6))), 1, skip=lambda t: t < 6.4)
+    step = max(abs(b[1] - a[1]) for a, b in zip(y.frames, y.frames[1:]))
+    check("a bend that is there when they begin is not jumped to", .1 < step < .32 and abs(y.frames[-1][1] - .6) < .02, step)
+    # the car says 0 also when it does not know its speed
+    x = Drive(Road(12, 20, side=lambda t: .3), 1, wild=[(k * .1, 0.0, None) for k in range(130)])
+    check("a speed of 0 while the slow way says 72 km/h is none: the slow one is taken, and the turn rate still counts", abs(x.frames[-1][3] - 20) < .1 and abs(x.frames[-1][1] - .3) < .03, x.frames[-1])
+
+    # which sign is a turn to the right? the direction says so
+    def late_course(road, late=.8): k = int(late / Road.DT); road.course = [road.course[0]] * k + road.course[:-k]; return road
+    bends = late_course(Road(44, 8, side=lambda t: (.35 if int(t / 10) % 2 else -.35) if 4 <= t % 10 < 7.7 else 0.0, course=40))          # street corners of 90 degrees, left and right, over north
+    for right in (1, -1):
+        x = Drive(bends, 1, right=right, seed=3)
+        fit = [f[1] * bends.side[min(len(bends.side) - 1, int((f[0] - .15) / Road.DT))] for f in x.frames]
+        when = [f[0] for f, k in zip(x.frames, fit) if k < -.03]
+        flips = sum((a > 0) != (b > 0) for a, b in zip([k for k in fit if abs(k) > .03], [k for k in fit if abs(k) > .03][1:]))
+        m = x.d.state()["right"]
+        if right > 0: check("a turn to the right is told with plus: it is shown right from the first moment on", not when and m == 1, (when[:3], m))
+        else: check("it is told with minus: in the second corner (after %.0f s) that is learned, and it is never changed again" % max(when), when and max(when) < 20 and flips == 1 and m == -1, (when[-3:], flips, m))
+        check("and the hardest corner each way is on its side", abs(x.most.right - .35) < .04 and abs(x.most.left - .35) < .04, (x.most.right, x.most.left))
+    x = Drive(Road(30, 14, side=lambda t: .3 if t > 15 else -.12 if t > 2 else 0), 1, right=-1, seed=2)
+    check("also the most that was kept before it was learned is put on its side", abs(x.most.right - .3) < .03 and abs(x.most.left - .12) < .03 and x.d.state()["right"] == -1, (x.most.right, x.most.left, x.d.state()["right"]))
+    weave = {(p, late, g, v): Drive(late_course(Road(40, v, side=lambda t: g * math.sin(2 * math.pi * t / p)), late), 1, seed=3).d.state()["right"] for p, g, v in ((2, .4, 17), (2.5, .3, 20), (3.2, .7, 17), (4, .5, 12), (6, .35, 9), (8, .5, 9), (12, .35, 14)) for late in (.6, 1.0, 1.2)}
+    check("a direction that comes up to 1.2 s late never teaches the wrong one", -1 not in weave.values(), weave)
+    d = Drive(bends, 1, right=1, seed=3)
+    for k in range(3): y = Drive(bends, 1, right=-1, seed=4 + k, keep=d.d)
+    check("once learned it stays, whatever comes", y.d.state()["right"] == 1)
+    x = Drive(Road(20, 0), 1)
+    y = Drive(Road(20, 20), 1)
+    check("standing and driving straight on teach nothing", x.d.state()["right"] is None and y.d.state()["right"] is None)
+
+    # what is read stands still for a moment, what is looked at does not
+    for frame in (0.1, 0.066, 0.05):
+        road = Road(12, 25, soft((0, 0), (1, .5), (3, -.7), (5, .4), (7, -.6), (9, .5), (12, -.5)), lambda t: .6 * math.sin(t * 2.2))
+        x = Drive(road, 1, frame=frame)
+        x.grip, x.frames = zip(*[(g, f) for g, f in zip(x.grip, x.frames) if f[0] > 1.5])
+        news = [t for (t, *_), a, b in zip(x.frames[1:], x.grip, x.grip[1:]) if a != b]
+        dots = sum(a[1:3] != b[1:3] for a, b in zip(x.frames, x.frames[1:]))
+        check("a picture every %.0f ms: the dot moves in %d of %d, the number in %d: at most every %.0f ms" % (frame * 1000, dots, len(x.frames), len(news), 1000 * min(b - a for a, b in zip(news, news[1:]))),
+              dots > (.7 if frame == 0.1 else .95) * len(x.frames) and min(b - a for a, b in zip(news, news[1:])) > .17 and len(news) > 35, (dots, len(news)))
+    hold = {p: 0 for p in (D.PAGE_SPORT, D.PAGE_TRACK, D.PAGE_OVER)}
+    where = {D.PAGE_SPORT: (170, 399, 44, "left"), D.PAGE_TRACK: (392, 316, 42), D.PAGE_OVER: (268, 404, 24)}
+    for page in hold:
+        d = Drive(Road(4, 25), 1, page=page).d
+        texts, t0, v = [], d.ticks, 25.0
+        for k in range(120):
+            d.ticks = t0 + k * 50
+            if k % 2 == 0: d.quickly(d.ticks - 7, v, 40 * math.sin(k / 9))
+            data = d.frame()[0]
+            texts.append((read(data, "0.0", *where[page]), "%.1f" % now_g().grip))
+        hold[page] = sum(a[0] != b[0] for a, b in zip(texts, texts[1:]))
+        if any(a != b for a, b in texts): hold[page] = -1
+    check("the G that is printed on the three pages is that one, and changes %s times in 6 s" % ", ".join(map(str, hold.values())), all(10 < n <= 34 for n in hold.values()), hold)
+
+    # the clock from 0 to 100
+    print("      %-22s %-6s %-34s %-34s" % ("0 to 100 km/h", "true", "old: off by, s", "new: off by, s"))
+    shapes = {"hard, then less": lambda k: soft((0, 0), (3, 0), (3.3, .62 * k), (5.5, .6 * k), (8, .42 * k), (10.5, .3 * k), (20, .25 * k)), "even": lambda k: ramp((0, 0), (3, .55 * k)),
+              "first the wheels spin": lambda k: soft((0, 0), (3, 0), (3.2, .35 * k), (4.2, .4 * k), (4.6, .7 * k), (6.5, .55 * k), (9, .4 * k), (20, .3 * k))}
+    off = {0: [], 1: []}
+    for name, shape in shapes.items():
+        for k in (.75, 1.0, 1.2):
+            road, line = Road(15, 0, shape(k)), []
+            true = (next(i for i, v in enumerate(road.v) if v >= 27.7778) - next(i for i, v in enumerate(road.v) if v > 0)) * Road.DT
+            for new in (0, 1):
+                e = [LIB.sport_sprint_ms() / 1000 - true for n in range(8) if Drive(road, new, seed=n)]
+                off[new] += e; line.append("%+.2f to %+.2f, mean %+.2f" % (min(e), max(e), mean(e)))
+            print("      %-22s %-6.2f %-34s %-34s" % (name, true, *line))
+    check("the clock is right to a tenth of a second (at the worst %.0f ms, before %.0f ms)" % (1000 * max(map(abs, off[1])), 1000 * max(map(abs, off[0]))), max(map(abs, off[1])) < .1)
+    road = Road(72, 0, soft((0, 0), (60, 0), (60.3, .62), (72, .5)))
+    true = (next(i for i, v in enumerate(road.v) if v >= 27.7778) - next(i for i, v in enumerate(road.v) if v > 0)) * Road.DT
+    x = [Drive(road, 1, seed=k).d.c.sport_sprint_ms() / 1000 - true for k in range(4)]
+    check("also after a minute of standing (%+.2f s at the worst)" % max(x, key=abs), max(map(abs, x)) < .1, x)
+    road = Road(15, 0, shapes["even"](1.0))
+    x = [Drive(road, 1, skip=lambda t: t > 5, seed=k).d.c.sport_sprint_ms() for k in range(4)] + [Drive(road, 1, skip=lambda t: t < 5, seed=k).d.c.sport_sprint_ms() for k in range(4)]
+    check("if the messages stop or begin in the middle of it, no time is told: the two speeds are not as late as each other", not any(x), x)
+    check("in miles it is 60 mph", abs(Drive(road, 1, page=D.PAGE_SPORT, miles=True).d.c.sport_sprint_ms() / 1000 - (next(i for i, v in enumerate(road.v) if v >= 26.8224) - next(i for i, v in enumerate(road.v) if v > 0)) * Road.DT) < .1)
+    road = ROADS["launch"][1]()
+    x = [lateness(road, road.v, Drive(road, n).speed)[0] for n in (0, 1)]
+    check("the speed itself is %.2f s late instead of %.2f" % (x[1], x[0]), x[1] < .25 < x[0])
+
+    # how often the pages paint
+    d = Drive(Road(6, 25, side=lambda t: .3 * math.sin(3 * t)), 1, page=D.PAGE_TRACK).d
+    for name, every, most in (("50 ms", 50, 20), ("20 ms", 20, 20)):
+        n0, t0 = d.frame()[1], d.ticks
+        while d.ticks < t0 + 4000:
+            d.ticks += every
+            if (d.ticks - t0) % 100 == 0: d.quickly(d.ticks, 25.0, 7 * math.sin(d.ticks / 300))
+            d.frame()
+        n = (d.frame()[1] - n0) / 4
+        check("asked every %s the track page gives %.0f pictures a second, not more than %d" % (name, n, most), 12 <= n <= most + .5, n)
+
+
 if __name__ == "__main__":
-    for part in [p for p in (pictures, sport, motion, track, pages) if len(sys.argv) < 2 or p.__name__ in sys.argv[1:]]: part()
+    for part in [p for p in (pictures, sport, motion, quick, track, pages) if len(sys.argv) < 2 or p.__name__ in sys.argv[1:]]: part()
     print("\n%d checks hold" % GOOD if not BAD else "\n%d of %d checks FAIL" % (BAD, GOOD + BAD))
     sys.exit(1 if BAD else 0)

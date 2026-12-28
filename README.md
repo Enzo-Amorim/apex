@@ -55,8 +55,8 @@ with CarPlay Full, which stands on the same CarPlay Core. Restart the unit to us
 If our page ends badly within its first minute, the next start leaves the driver display alone and says so.
 
 While the *Sport* page is behind the wheel, one page of the memory of the unit's noise control processor is mapped into Apex and
-read from, through a driver that the unit has for its own video. It is given back when the page goes, when the camera or a call takes
-the screen, and when the app ends.
+read from, through a driver that the unit has for its own video. It is given back when the page goes, when the app ends, and, while
+CarPlay is on, when the camera or a call takes the screen.
 
 While a page with G on it is behind the wheel, a second small program runs, `apexmotion.exe`. It asks the unit's navigation how the car turns, pulls
 and how fast it is; nothing is asked of the car itself. It ends with the page or the app, also if the app crashes. If the app ends in the
@@ -99,6 +99,7 @@ It stands on [CarPlay Core](https://github.com/nis057489/Sensus-CarPlay-Core), w
     python3 tests/test_unit.py         # the ARM programs in an emulator (unicorn), about three minutes
     python3 tests/test_page.py         # the page on the centre screen (PySide6, or PySide2)
     make -C dash test                  # the pages behind the wheel
+    python3 tests/test_engine.py       # the reader of the engine speed, on the computer
     python3 tools/release.py           # the package and an index entry in build/release; it puts nothing online
 
 ## Licence

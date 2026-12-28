@@ -8,6 +8,7 @@ the sums that it writes down when it stops. The same file runs in the unit's pro
 The page behind the wheel is a stand-in. No car took part."""
 import ctypes as C
 import os
+import shlex
 import struct
 import subprocess
 import sys
@@ -21,7 +22,7 @@ OTHER = bytes.fromhex("01000000") + b"\x21\x00\x0f" + bytes(33)
 
 made = tempfile.TemporaryDirectory()
 so = os.path.join(made.name, "engine.so")
-subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-shared", "-fPIC", "-fsanitize=undefined", "-fno-sanitize-recover=undefined",
+subprocess.run([*shlex.split(os.environ.get("CC", "cc")), "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-shared", "-fPIC", "-fsanitize=undefined", "-fno-sanitize-recover=undefined",
                 "-o", so, os.path.join(ROOT, "app", "engine.c")], check=True)
 LIB = C.CDLL(so)
 

@@ -146,6 +146,8 @@ void dash_motion(u32 ticks, float speed, float course)
   g.dirty = 1;
 }
 
+void dash_quickly(const dash_quick *q) { (void)q; }      /* a stub: what it does is written on another branch */
+
 void dash_beat(const dash_moment *m)
 {
   dash_moment now = *m;

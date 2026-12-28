@@ -143,6 +143,7 @@ int screen_start(void)
 }
 
 static void screen_place(int x, int y, int w, int h, int rows) { pw = 0; px = x; py = y; ph = h; prows = rows; pw = w; }
+int screen_in_hole(int x, int y) { int r = hr, dx = x - hx, dy = y - hy; return r > 0 && dx * dx + dy * dy <= (r + 8) * (r + 8); }
 void screen_hole(int x, int y, int r) { hr = 0; hx = x; hy = y; hr = r; }
 
 static const char vertex_text[] =

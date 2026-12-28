@@ -247,7 +247,8 @@ void glue_start(const wchar_t *data)
     car.off = 1;
     DeleteFileW(car_path);
   }
-  if (dim_bad) glue_show = SHOW_CHOSEN_CAR;              /* not remembered: it is chosen anew, or comes back with the next start */
+  if (dim_bad) glue_show = SHOW_CHOSEN_CAR;              /* the first time it comes back with the next start; the second time it has to be chosen anew */
+  if (dim_bad > 1) remember();
   glue_line = is_there(line_path);
   dash_init(&painter, 0);
   dim_paint = paint;

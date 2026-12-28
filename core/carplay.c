@@ -472,6 +472,10 @@ static h264_sps stream_is;
  * unit's own CarPlay page may be the one that asks for the pictures. */
 static struct { u32 hidden, slipped; } gate;
 static HANDLE news;                                    /* something has come into the ring: for worker() */
+/* `put` as guard() saw it while it had the ring's lock. The unit's writer has the lock from before it copies a picture until after that (read in the
+ * DipoClient.dll of an IHU 3.2: it waits for the mutex, copies the time and the picture, moves `put`, sets the event, and only then lets go). So all before
+ * this place has arrived, and is read at once; `seen`, for when guard() does not look, is one round late on purpose. */
+static volatile u32 arrived, arrived_new;
 
 static int first_is_large(void)                        /* at `got`: 8 bytes of time with their length, a picture's length, its first unit's length, that unit */
 {
@@ -499,6 +503,7 @@ static DWORD guard(void *unused)
       if (player_gets == NONE && *(volatile u32 *)(ring->data + ring->got % RING) == 8) { ring->got = ring->put; ring->used = 0; gate.hidden++; }
     }
     left = ring->got;
+    arrived = ring->put; __sync_synchronize(); arrived_new = 1;
     SetEvent(news);
     int others = ring->used || ring->stop;
     if (others) SetEvent(ring_event);
@@ -521,7 +526,7 @@ static int open_ring(void)
   }
   at = seen = ring->put; was_behind = 0;
   got_before = ring->got; got_moved = GetTickCount();
-  begun = 0; first_seen = 0; need_key = 1; lost = 0;
+  begun = 0; first_seen = 0; need_key = 1; lost = 0; arrived_new = 0;
   LOG("[ring] open: put %u, got %u, used %u, %u open it", ring->put, ring->got, ring->used, ring->readers);
   return 1;
 }
@@ -568,7 +573,11 @@ static void show_picture(u32 n, u32 now)
 
 static void read_ring(u32 now)
 {
-  u32 end = seen, behind = (ring->put - at + RING) % RING;
+  u32 end = seen, fresh = 0, to = 0;
+  if (arrived_new) { arrived_new = 0; __sync_synchronize(); to = arrived; fresh = 1; }
+  __sync_synchronize();
+  u32 behind = (ring->put - at + RING) % RING;
+  if (fresh && (to - at + RING) % RING <= behind && (to - at + RING) % RING > (end - at + RING) % RING) end = to;
   seen = ring->put;
   __sync_synchronize();
   if (behind < was_behind) { LOGE("[ring] overtaken by the writer"); at = seen; was_behind = 0; lost = 1; return; }
@@ -625,6 +634,7 @@ static int leave_mark(const wchar_t *name)
   wchar_t w[300];
   HANDLE h = CreateFileW(kept(w, name), GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
   if (h == INVALID_HANDLE_VALUE) { LOGE("[car] %S cannot be written, error %u", name, GetLastError()); return 0; }
+  FlushFileBuffers(h);                                 /* it is there for a unit that goes down in the next moment */
   CloseHandle(h);
   return 1;
 }
@@ -878,6 +888,7 @@ static DWORD fingers(void *unused)
       const touch *f = &t[from];
       for (i = from + 1; i < n; i++) if (t[i].down && apart(t[i].x, f->x) + apart(t[i].y, f->y) > SWIPE_DOTS) swipe = 1;
       /* what is outside the picture is kept as "up, in its corner": this one came in from there */
+      if (screen_in_hole((int)f->x, (int)f->y)) swipe = 0;      /* it began on the page's own button */
       if (from && !f[-1].down && f[-1].x == (u32)carplay_x && f[-1].y == (u32)carplay_y && whole(f->time) - whole(f[-1].time) < 60) swipe = 0;
     }
     if (from < 0 || (!pressed && !swipe)) {
@@ -889,14 +900,24 @@ static DWORD fingers(void *unused)
     }
     before = whole(t[n - 1].time); named_at = now; done = presses; waits = 0;
     if (!named++) log_sync();
+    /* not where it was: on the iPhone's keyboard that would be what was typed */
     /* shortcut: of a touch during which the 16 bits begin anew, what came after that and before this call is left out; matters once in thousands */
     int e = name_finger(1, &t[from].finger, t[from].time);
-    LOGD("[touch] finger %u from %u at %u,%u: %d; %d kept%s", t[from].finger, t[from].time, t[from].x, t[from].y, e, n, swipe ? "; a swipe that the page was not told of" : "");
+    LOGD("[touch] finger %u from %u: %d; %d kept%s", t[from].finger, t[from].time, e, n, swipe ? "; a swipe that the page was not told of" : "");
   }
   return 0;
 }
 
-void carplay_start(void) { pieces_init(); page_init(); dim_bad = has_mark(L"page-try"); if (dim_bad) { LOGE("[page] the last start ended within the first minute of the page on the driver display"); keep_mark(L"page-try", 0); } map_remembered(); first_size(); news = CreateEventW(0, 0, 0, 0); press_news = CreateEventW(0, 0, 0, 0); thread_start("carplay", worker, 0, 128 * 1024, 249); thread_start("fingers", fingers, 0, 0, 249); }
+/* a start that ended within the first minute of our page: this one leaves the driver display alone. The second one in a row (2): until it is chosen again */
+static void page_was_bad(void)
+{
+  if (!there(L"page-try")) return;
+  dim_bad = there(L"page-bad") ? 2 : 1;
+  LOGE("[page] the last start ended within the first minute of the page on the driver display%s", dim_bad > 1 ? ", and an earlier one too" : "");
+  leave_mark(L"page-bad");
+  no_mark(L"page-try");
+}
+void carplay_start(void) { pieces_init(); page_init(); page_was_bad(); map_remembered(); first_size(); news = CreateEventW(0, 0, 0, 0); press_news = CreateEventW(0, 0, 0, 0); thread_start("carplay", worker, 0, 128 * 1024, 249); thread_start("fingers", fingers, 0, 0, 249); }
 void carplay_resize(void) { new_size = 1; }
 void carplay_show(int on) { if (on && carplay_live < 0) carplay_live = LIVE_NO; wanted = on; }
 void carplay_on(int place) { full = place; }

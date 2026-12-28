@@ -57,6 +57,7 @@ static DWORD painter(void *unused)
     const u8 *p = paint ? paint(t, &serial) : 0;
     if (p && (serial != was || !page_number)) { was = serial; keep(p); pictures++; }
     cost = GetTickCount() - t;
+    if (carplay_live != LIVE_YES) gap = PAGE_GAP;          /* nothing to give way to */
     page_ms += cost;
     if (cost > page_most) page_most = cost;
     u32 rest = cost * 3 < gap ? gap - cost : cost * 2;

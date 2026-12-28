@@ -23,6 +23,7 @@ void set_start_codes(u8 *p, u32 n);                    /* in place of each unit'
 int dipo_peek(u32 at, void *to, u32 n), dipo_poke(u32 at, const void *from, u32 n);      /* DiPO.exe's memory; its thread only */
 HANDLE dipo_process(void);
 extern u32 dipo_ui;                                    /* see places.ui */
+int screen_in_hole(int x, int y);                     /* on the page's own button, or right beside it */
 int has_mark(const wchar_t *name);                     /* a file of that name in data */
 void keep_mark(const wchar_t *name, int on);
 void map_mark(int rate);                               /* remembers it for the next start; 0: off */

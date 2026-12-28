@@ -17,7 +17,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
-           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "cut", "page", "pageover", "pageslow", "pagebad", "crash", "forced", "firstpaint", "laps", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "sametime"]
+           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "cut", "page", "pageover", "pageslow", "pagebad", "crash", "forced", "firstpaint", "badtwice", "leftover", "paintover", "slidebutton", "atonce", "laps", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "sametime"]
 if len(sys.argv) < 2 or sys.argv[1] not in STORIES + ["speed"]:              # speed: for test_speed.py
     with ThreadPoolExecutor(min(len(STORIES), os.cpu_count() or 1)) as pool:       # each story is a program of its own
         done = list(pool.map(lambda s: subprocess.run([sys.executable, __file__, s] + sys.argv[1:], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT), STORIES))
@@ -1628,6 +1628,51 @@ def firstpaint():
     put(HOME + "data\\settings", b"301\n"); Dim.begin(); start(); place(3); advance(2000); check("the mark is there before the page is painted for the first time", bool(seen) and seen[0], seen[:4])
 
 
+def badtwice():
+    """two starts in a row that ended within a minute of our page: it is not tried by itself any more"""
+    for name, text in (("settings", b"341\n"), ("page-try", b""), ("page-bad", b"")): put(HOME + "data\\" + name, text)
+    Dim.begin(); start(); place(3); advance(1500)
+    check("the car's own is chosen, and kept for the next start", now_is("show", "now", "bad") == (0, 0, 1) and open(real(HOME + "data\\settings"), "rb").read() == b"041\n", props)
+    press(6, 3); check("until it is chosen", until(lambda: props["now"] == 2, 4000)); advance(62000)
+    check("a minute that goes well clears that", not os.path.exists(real(HOME + "data\\page-bad")) and not os.path.exists(real(HOME + "data\\page-try")))
+
+
+def leftover():
+    """our page alone, then our numbers over the map: nothing of the page may stay above or below the map"""
+    map_on(30); advance(1200); until(lambda: props["now"] == 1, 4000); press(7, 0); press(6, 3); until(lambda: props["now"] == 2, 3000); advance(600)
+    lit = lambda s: [y for y in list(range(40)) + list(range(424, 480)) if any(s[y * 2560:y * 2560 + 2560][k::4].strip(b"\0") for k in range(3))]
+    check("the page has something there", bool(lit(driver_display()[0])))
+    press(6, 4); until(lambda: props["now"] == 3, 3000); advance(1000); check("and with the map it is gone", not lit(driver_display()[0]), lit(driver_display()[0])[:5])
+
+
+def paintover():
+    """the unit gives no memory: the car's own pictures are painted over"""
+    Dim.CALLS["NGFX_CreatePixmapSurface"] = lambda: 0; Dim.begin(); start(); place(3); press(7, 4); press(6, 3); advance(3000)
+    check("the page says what is on show", props["now"] == 2, props["now"]); press(6, 0); advance(500)
+    check("and the car's own pictures are back", all(Dim.screen(a) == b"\x77" * (640 * 480 * 4) for a in Dim.CAR) and props["now"] == 0, props["now"])
+
+
+def slidebutton():
+    connected(); live(); advance(2000); m = len(Car.fingers); Car.touch(5, (44, 420), (47, 423), (50, 426), (53, 429), (56, 432)); advance(600)
+    check("a tap on the round button that slides a little is not for the iPhone", len(Car.fingers) == m, Car.fingers[m:])
+    Car.touch(6, (300, 420), (310, 420), (320, 420), (340, 420), (360, 420)); advance(600); check("a swipe beside it is", len(Car.fingers) > m)
+
+
+def atonce():
+    """how long a picture lies in the ring before the decoder has it"""
+    class L(list):
+        def __init__(self, x): super().__init__(x); self.t = {}
+        def append(self, v): self.t[len(self)] = now; super().append(v)
+    connected(); live(); advance(3000); Car.sent = L(Car.sent); a, handed = len(Car.sent), []
+    class Q(list):                                                          # when the program hands it over: decode() sees it at the bench's next step only
+        def append(self, v): handed.append(now); super().append(v)
+    Decoder.inputs = Q(Decoder.inputs); advance(3000); sent = [Car.sent.t[i] for i in range(a, len(Car.sent))]
+    check("all are handed over", abs(len(sent) - len(handed)) <= 1, (len(sent), len(handed)))
+    d = sorted(y - x for x, y in zip(sent, handed))
+    print("       least %.2f, middle %.2f, most %.2f ms, of %d" % (d[0], d[len(d) // 2], d[-1], len(d)))
+    check("the decoder has a picture within a millisecond or two", len(d) > 150 and d[len(d) // 2] < 1 and d[-1] < 3, d[-3:])
+
+
 class Unit:
     """the unit's own library for apps, QtVictoriaIF.dll: the car's position, its speed and its direction, twice a second each"""
     on, heard = False, {}
@@ -1670,6 +1715,7 @@ def pageslow():
     Slow.ms = 70; advance(12000); Slow.ms = 0
     check("the middle screen falls behind: our page is painted less often", "a picture every 200 ms from now on" in the_log() and "a picture is lost" not in the_log(), re.findall(r".*\[page\].*", the_log()))
     advance(70000); check("and as often as before when that is over", bool(re.search(r"\[page\] a picture every 100 ms again", the_log())), re.findall(r".*\[page\].*", the_log()))
+    gap = inside("gap", "page"); w32(gap, 800); place(2); advance(3000); check("nor less often when CarPlay is not on the screen", u32(gap) == 100, u32(gap))
 
 
 def pagebad():
@@ -1707,5 +1753,5 @@ broken = [hex(a) for a, n in sizes.items() if bytes(uc.mem_read(a + n, 16)) != b
 check("no write behind a block of memory", not broken, broken)
 errors = [x for x in the_log().splitlines() if "ERROR" in x or " there is no " in x]
 if VERBOSE: print(the_log())
-check("no errors in the log but those expected", STORY in ("pagebad", "forced", "mapslow", "mapwrong", "mapdeaf", "mapother", "mapdown", "maptries", "sharedown", "sharetwice", "directstart", "broken", "silent", "busy", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused") or CASE == "map_new" or not errors, errors)
+check("no errors in the log but those expected", STORY in ("pagebad", "forced", "badtwice", "mapslow", "mapwrong", "mapdeaf", "mapother", "mapdown", "maptries", "sharedown", "sharetwice", "directstart", "broken", "silent", "busy", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused") or CASE == "map_new" or not errors, errors)
 sys.exit(1 if fails else 0)

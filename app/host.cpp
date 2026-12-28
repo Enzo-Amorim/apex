@@ -170,7 +170,7 @@ private:
   {
     set("car", carplay_link); set("size", carplay_size); set("live", carplay_live); set("lent", carplay_lent); set("route", carplay_route);
     set("dim", dim_state); set("dimRate", dim_rate); set("dimChip", dim_chip);
-    set("show", glue_show); set("page", glue_page); set("button", glue_button); set("now", dim_shown); set("bad", dim_bad);
+    set("show", glue_show); set("page", glue_page); set("button", glue_button); set("now", dim_shown); set("bad", dim_bad != 0);
     set("lineState", glue_line); set("laps", glue_laps);
     set("came", (int)carplay_came); set("drawn", (int)carplay_drawn); set("delay", (int)carplay_delay);
   }

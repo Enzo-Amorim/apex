@@ -372,9 +372,9 @@ static void aside_show(const plane *p, const u8 *y, const u8 *uv, int w, int h, 
   if (h != was_h || paged != was_paged) { was_h = h; was_paged = paged; aside.bordered = 0; all = 1; }
   aside.bordered |= 1 << aside.slot;
   if (paged) page_hold();
-  int from = all || !y ? 0 : top, end = all || !y || top + h > p->h ? p->h : top + h;
+  int from = all || !y || paged ? 0 : top, end = all || !y || paged || top + h > p->h ? p->h : top + h;
   for (int j = from; j < end; j++) {
-    if (!all && !y && !page_changed(j, has[aside.slot])) continue;
+    if (!all && (!y || j < top || j >= top + h) && !page_changed(j, has[aside.slot])) continue;      /* above and below the map, as well as without one */
     row_show(row, p, j, y, uv, w, h, paged);
     copy_large(to + p->start + (u32)j * p->stride, (const u8 *)row, (u32)p->w * 4);
   }
@@ -430,7 +430,7 @@ static DWORD show_thread(void *unused)
     if (!show) break;
     if (crashed && !over) { if ((int)(t - crashed) < 5000) { Sleep(20); continue; } crashed = 0; }
     if (show & SHOW_PAGE && !page_since) { page_since = t | 1; keep_mark(L"page-try", 1); }      /* before the page is painted for the first time: that may be what goes wrong */
-    if (page_since > 1 && (int)(t - page_since) > 60000) { page_since = 1; keep_mark(L"page-try", 0); }      /* a minute went well: that is not tried again in this run */
+    if (page_since > 1 && (int)(t - page_since) > 60000) { page_since = 1; keep_mark(L"page-try", 0); keep_mark(L"page-bad", 0); }      /* a minute went well: that is not tried again in this run */
     if (t - window >= 10000) { window = t; aside.again = 0; aside.tries = 0; }      /* only a car that does it all the time is given way to */
     const u8 *y = 0, *uv = 0;
     unsigned newest = map_pictures;
@@ -471,9 +471,9 @@ static DWORD show_thread(void *unused)
       if (p[i].hidden) continue;
       int b = buffer_of(&p[i], p[i].at), c = p[i].also ? buffer_of(&p[i], p[i].also) : -1;
       if (b < 0) continue;
-      u32 now = p[i].at + (u32)p[i].shown;
-      int flipped = before[i] != now;
-      if (flipped) { before[i] = now; changed++; }
+      u32 where = p[i].at + (u32)p[i].shown;
+      int flipped = before[i] != where;
+      if (flipped) { before[i] = where; changed++; }
       if (!flipped && buffer[b].stamp == number) continue;
       u32 s = GetTickCount();
       if (ready_plane != i || ready_number != number) {

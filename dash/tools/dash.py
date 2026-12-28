@@ -24,10 +24,15 @@ class Car(ctypes.Structure):
     """dash_car of sport.h"""
     _fields_ = [("has", ctypes.c_uint32), ("demo", ctypes.c_int)] + [(n, ctypes.c_float) for n in ("side", "ahead", "speed", "rpm")] + [("gear", ctypes.c_int)] + \
                [(n, ctypes.c_float) for n in ("range_km", "left_s", "use")] + [("doors", ctypes.c_uint32), ("tyres", ctypes.c_uint32)] + \
-               [(n, ctypes.c_float) for n in ("trip_km", "average", "top")] + [("moving_s", ctypes.c_uint32), ("heading", ctypes.c_float)]
+               [(n, ctypes.c_float) for n in ("trip_km", "average", "top")] + [("moving_s", ctypes.c_uint32)] + [(n, ctypes.c_float) for n in ("heading", "grip", "pace", "corner")]
 
 
-HAS = dict(side=1, ahead=1, speed=2, rpm=4, gear=8, range_km=16, left_s=32, use=64, doors=128, tyres=256, trip_km=512, average=512, top=512, moving_s=512, heading=1024)
+HAS = dict(side=1, ahead=1, speed=2, rpm=4, gear=8, range_km=16, left_s=32, use=64, doors=128, tyres=256, trip_km=512, average=512, top=512, moving_s=512, heading=1024, grip=2048, pace=2048, corner=2048)
+
+
+class Quick(ctypes.Structure):
+    """dash_quick of dash.h"""
+    _fields_ = [("ticks", ctypes.c_uint32), ("speed", ctypes.c_float), ("turn", ctypes.c_float), ("ahead", ctypes.c_float), ("has", ctypes.c_int)]
 
 
 class Line(ctypes.Structure):
@@ -67,6 +72,10 @@ class Dash:
         for name in said:
             car.has |= HAS[name]
         self.c.dash_news(ctypes.byref(car))
+
+    def quickly(self, ticks, speed, turn, ahead=0.0, has=3):
+        """one message of the quick way: metres a second, degrees a second"""
+        self.c.dash_quickly(ctypes.byref(Quick(int(ticks) & 0xFFFFFFFF, speed, turn, ahead, has)))
 
     def laps(self):
         """what the lap timer says now"""

@@ -8,7 +8,7 @@
 #pragma once
 #include "canvas.h"
 
-enum { CAR_G = 1, CAR_SPEED = 2, CAR_RPM = 4, CAR_GEAR = 8, CAR_RANGE = 16, CAR_LEFT = 32, CAR_USE = 64, CAR_DOORS = 128, CAR_TYRES = 256, CAR_TRIP = 512, CAR_HEADING = 1024 };
+enum { CAR_G = 1, CAR_SPEED = 2, CAR_RPM = 4, CAR_GEAR = 8, CAR_RANGE = 16, CAR_LEFT = 32, CAR_USE = 64, CAR_DOORS = 128, CAR_TYRES = 256, CAR_TRIP = 512, CAR_HEADING = 1024, CAR_QUICK = 2048 };
 typedef struct {
   u32 has;                     /* CAR_ bits: which of these are known */
   int demo;                    /* 1: all of it is made up */
@@ -23,6 +23,7 @@ typedef struct {
   float trip_km, average, top; /* CAR_TRIP; average and top speed in km/h, below 0: not known yet */
   u32 moving_s;                /* CAR_TRIP: how long the car has moved */
   float heading;
+  float grip, pace, corner;    /* CAR_QUICK: side, ahead and speed change too often to be read. The G and the speed to print, new five times a second, and the corner that may become the best one */
 } dash_car;
 
 enum { SPORT_GRIP, SPORT_RANGE, SPORT_TRIP, SPORT_PAGES };
@@ -31,7 +32,9 @@ void sport_init(void);
 void sport_miles(int miles);                               /* 1: miles and mph */
 void sport_beat(const dash_car *now, u32 ticks);           /* before each picture: what lasts longer than one picture */
 void sport_speed(u32 ticks, float speed);                  /* each speed that was measured, and when: for the sprint */
-u32 sport_sprint_ms(void);                                 /* the last sprint from standing still to 100 km/h (60 mph), 0: none. About right: the car tells its speed twice a second */
+void sport_sets_off(u32 ticks);                            /* the car stood and has set off, at that moment: for a sprint it is better than what the first speeds say */
+void sport_other_speed(void);                              /* from here on the speeds are from another source, which is not as late: a sprint that runs is given up */
+u32 sport_sprint_ms(void);                                 /* the last sprint from standing still to 100 km/h (60 mph), 0: none. About right: the car tells its speed twice a second, or ten times (quick.h) */
 u32 sport_sign(int page, u32 ticks);                       /* the same number as long as the page would look the same */
 void sport_begin(u32 ticks);                               /* the opening plays from here */
 void sport_paint(canvas *c, int page, u32 ticks);

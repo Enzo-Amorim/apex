@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Breaks the lap timer and the track-day pages on purpose, one way at a time, each in a scratch copy, and runs the tests
+"""Breaks the lap timer, the track-day pages and the quick messages on purpose, one way at a time, each in a scratch copy, and runs the tests
 on it: every line of the output must say that the break was NOTICED. A line that says MISSED is a hole in the tests.
 
     python3 tests/mutate.py [word]         JOBS=n: so many at once (4 without it); word: only the breaks whose text has it
@@ -15,8 +15,8 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LAP, TRACK, DASH = "lap.c", "track.c", "dash.c"
-PARTS = {LAP: "track", TRACK: "pages", DASH: "track pages", "look.h": "pages sport"}
+LAP, TRACK, DASH, QUICK, SPORT = "lap.c", "track.c", "dash.c", "quick.c", "sport.c"
+PARTS = {LAP: "track", TRACK: "pages", DASH: "track pages quick", QUICK: "quick", "quick.h": "quick", SPORT: "sport quick", "look.h": "pages sport"}
 
 BREAKS = [
     # ---- the line and the crossing
@@ -80,6 +80,73 @@ BREAKS = [
     (TRACK, "rect(c, 118, 317, 404, 2, DEEP);", "rect(c, 100, 317, 440, 2, DEEP);", "a line runs under the dials"),
     (TRACK, "(miles ? 2.236936f : 3.6f)", "3.6f", "the band tells miles in kilometres"),
     ("track.h", "LAP_SHOWN_MS = 4000", "LAP_SHOWN_MS = 9000", "the end of a lap stands there too long"),
+    # ---- the quick messages
+    (QUICK, "#define LAG0 5.191f", "#define LAG0 10.0f", "the car's low-pass is taken for a faster one"),
+    (QUICK, "#define LAG1 3.208f", "#define LAG1 2.0f", "the car's low-pass is taken for one that swings"),
+    (QUICK, "#define FASTEST 12.0f", "#define FASTEST 8.0f", "it follows a braking as slowly as noise"),
+    (QUICK, "#define FOLLOW 8.0f", "#define FOLLOW 12.0f", "it follows noise as fast as a braking"),
+    (QUICK, "#define CALM 0.04f", "#define CALM 0.0f", "small changes are not calmed"),
+    (QUICK, "#define CALM 0.04f", "#define CALM 0.4f", "large changes are calmed too"),
+    (QUICK, "v < SLOW && v > -SLOW ? 0 :", "", "there is G to the side at a crawl"),
+    (QUICK, "#define SLOW 1.39f", "#define SLOW 1.8f", "5 km/h are 6.5"),
+    (QUICK, "pressed(v * turn * RAD / G)", "pressed(m_abs(v) * turn * RAD / G)", "in reverse the side is the wrong one"),
+    (QUICK, "q.on && gap <= 0 && gap > -60000", "0", "an older message starts all anew"),
+    (QUICK, "since(ticks, q.said) >= 30", "1", "the same message twice is a pace of the clock"),
+    (QUICK, "  if (n < 1) return 0;\n", "  if (n < 1) n = 1;\n", "the same message twice counts twice"),
+    (QUICK, "  return step + (gap - step) / 10;", "  return gap;", "early and late messages are taken as they come"),
+    (QUICK, "if (r < off) { off = r; best = p; }", "if (!j) best = p;", "the pace is that of the last gap alone"),
+    (QUICK, "if (q.other >= (q.gaps < GAPS ? 1 : 9))", "if (0)", "the pace is always the first one"),
+    (QUICK, "if (!q.odd) { q.odd = 1; q.odd_at = ticks; return 0; }", "", "one odd speed is believed"),
+    (QUICK, "    if ((float)since(ticks, q.odd_at) < 0.3f * q.every) return 0;\n", "", "an odd speed that comes twice is believed"),
+    (QUICK, "if (!sound(d, MOST)) { d = 0;", "if (0) { d = 0;", "a speed from another source is a crash"),
+    (QUICK, "#define ODD_SPEED 0.25f", "#define ODD_SPEED 0.08f", "a hard braking is odd"),
+    (QUICK, "    if (!q.odd_turn) { q.odd_turn = 1; q.turn_odd_at = ticks; return 0; }\n", "", "one odd turn rate is believed"),
+    (QUICK, "    if ((float)since(ticks, q.turn_odd_at) < 0.3f * q.every) return 0;\n", "", "an odd turn rate that comes twice is believed"),
+    (QUICK, "middle(&q.sides, 3); o->most_ahead", "q.side; o->most_ahead", "the last G to the side is the record, not the middle one of three"),
+    (QUICK, "o->most_ahead = q.proven;", "o->most_ahead = q.ahead;", "what is shown is the record of braking"),
+    (QUICK, "if (most > q.hope[way]) most = q.hope[way];", "most = q.hope[way];", "a braking is a record that the told speed does not bear out"),
+    (QUICK, "  most = m_abs(slope) * 1.5f;", "  most = m_abs(slope);", "the record of a short braking is too small"),
+    (QUICK, "HOPE_MS = 1200", "HOPE_MS = 200", "the record is forgotten before the told speed bears it out"),
+    (QUICK, "SETTLE_MS = 600", "SETTLE_MS = 0", "it is shown before it is settled"),
+    (QUICK, "gap > -60000", "gap > -5000", "a message that is 13 s old starts all anew"),
+    (QUICK, "told > (q.ran ? 2 : STANDS) && since(ticks, q.zero_at) > (q.ran ? 1500 : 0)) : told < 0 || told > STANDS)", "0) : told < 0)", "a speed of 0 is believed although the slow way says that it drives"),
+    (QUICK, ": told < 0 || told > STANDS)", ": told > STANDS)", "a speed of 0 is believed although nobody says that it stands"),
+    (QUICK, "(told < 0 ? !q.ran :", "(told < 0 ? 0 :", "once it stood, a speed of 0 is believed for ever"),
+    (QUICK, "(told < 0 ? !q.ran :", "(told < 0 ? 1 :", "a speed that came down to 0 is not believed"),
+    (QUICK, "m->speed == 0 && m->turn == 0 && !taken", "0", "a turn rate of 0 from a unit that has not learned is believed"),
+    (QUICK, "  else if (since(q.course_at, ticks) < 500) q.by_turn", "  else q.by_turn", "an old corner is evidence of the sign of the one that is now"),
+    (DASH, "    if (g.sprint_has && (i32)(ticks - g.sprint_ticks) < 0) return;", "", "an old message stops the clock of the slow way"),
+    (DASH, "  u32 least = OLD_MS;\n", "  u32 least = 0xffffffff;\n", "the slow way's speed counts for ever"),
+    (QUICK, "  if (speed == 0) start(0, 0);  ", "  if (speed == 0) {}  ", "standing, the low-pass is not emptied, and it may roll back"),
+    (QUICK, "|| (q.stopped && m_abs(speed) <= m_abs(q.told))", "", "after a hard stop the page tells a pull"),
+    (QUICK, "since(ticks, q.speed_at) < QUICK_QUIET_MS,", "1,", "the last braking stays when the messages stop"),
+    (QUICK, "since(ticks, q.turn_at) < QUICK_QUIET_MS;", "1;", "the last bend stays when the messages stop"),
+    ("quick.h", "QUICK_QUIET_MS = 700", "QUICK_QUIET_MS = 300", "a short pause ends the quick way"),
+    ("quick.h", "QUICK_QUIET_MS = 700", "QUICK_QUIET_MS = 2500", "a long pause does not"),
+    (QUICK, "  q.sign = -1;\n", "", "a right turn that is told with minus is never learned"),
+    (QUICK, "q.votes += q.by_course * q.by_turn > 0 ? 1 : -1;", "q.votes += q.by_course * q.by_turn > 0 ? -1 : 1;", "the direction teaches the wrong sign"),
+    (QUICK, "  if (q.sure || !q.on) return 0;", "  if (!q.on) return 0;", "the sign is learned again and again"),
+    (QUICK, "a < 45 || b < 45 ||", "a < 1 || b < 1 ||", "a degree is evidence of the sign"),
+    (QUICK, "  while (d > 180) d -= 360;\n  while (d < -180) d += 360;\n", "", "north is a turn of 360 degrees"),
+    (QUICK, "#define SET_OFF_MS 230", "#define SET_OFF_MS 0", "the clock starts when the told speed does"),
+    (DASH, "if (quick_heading(ticks, speed, course)) { lap_mirror();", "if (quick_heading(ticks, speed, course)) {", "what was learned does not put the records on their side"),
+    (DASH, "  if (q && q->off) sport_sets_off(q->off_at);\n", "", "the clock is not told that the car has set off"),
+    (DASH, "    sport_other_speed();\n", "", "the clock runs from the one speed to the other"),
+    (DASH, "GLIDE_QUICK_MS = 80", "GLIDE_QUICK_MS = 260", "quick values glide as slowly as the others"),
+    (DASH, "HAND_OVER_MS = 500", "HAND_OVER_MS = 0", "from one way to the other the dot jumps"),
+    (DASH, "PRINT_MS = 180", "PRINT_MS = 0", "the numbers change with every picture"),
+    (DASH, "PRINT_MS = 180", "PRINT_MS = 600", "the numbers stand too long"),
+    (DASH, "if (!(g.car.has & CAR_G) && !quick_has(ticks)) lap_most(", "if (!(g.car.has & CAR_G)) lap_most(", "the slow way books records beside the quick one"),
+    (DASH, "lap_most(1, q.most_side, q.most_ahead, -1);", "lap_most(1, q.side, q.ahead, -1);", "one wild message is the record of the laps"),
+    (DASH, "c->corner = q.has & QUICK_SIDE && !(g.car.has & CAR_G) ? m_abs(q.most_side) : m_abs(c->side);", "c->corner = m_abs(c->side);", "one wild message is the best corner"),
+    (DASH, "c->speed = q.has & QUICK_SPEED ? m_abs(q.speed) : g.speed;", "c->speed = q.has & QUICK_SPEED ? q.speed : g.speed;", "in reverse the speed is below 0"),
+    (DASH, "c->speed = q.has & QUICK_SPEED ? m_abs(q.speed) : g.speed;", "c->speed = g.speed;", "the speed on the page stays the late one"),
+    (LAP, "void lap_mirror(void) {", "void lap_mirror(void) { return;", "left and right are not exchanged"),
+    (SPORT, "v->has & CAR_QUICK ? v->grip : g", "g", "the grip of the sport page is not held"),
+    (SPORT, "now->has & CAR_QUICK ? now->corner : m_abs(now->side)", "m_abs(now->side)", "the best corner is what is shown"),
+    (SPORT, "s.known && since(ticks, s.sprint_from) < 1500", "0", "a start is forgotten until the speed is there"),
+    (TRACK, "v->has & CAR_QUICK ? v->grip : hyp(v->side, v->ahead)", "hyp(v->side, v->ahead)", "the G of the track page is not held"),
+    (TRACK, "now / (v->has & CAR_QUICK ? 50 : 100)", "now / 100", "the track page is no quicker than before"),
 ]
 
 
@@ -107,6 +174,8 @@ def one(entry):
 def main():
     wanted = [b for b in BREAKS if len(sys.argv) < 2 or any(w in b[0] + " " + b[3] for w in sys.argv[1:])]
     missed = 0
+    sound = subprocess.run(["make", "test"], cwd=HERE, capture_output=True, text=True)
+    if sound.returncode: print("the tests fail without any break, so nothing here would mean anything:\n" + "\n".join(ln for ln in sound.stdout.splitlines() if ln.startswith("FAIL"))); return 1
     with ThreadPoolExecutor(int(os.environ.get("JOBS") or 4)) as pool:
         for good, line in pool.map(one, wanted):
             print(line, flush=True)

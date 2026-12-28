@@ -61,7 +61,7 @@ void display_beat(u32 now);                            /* carplay.c's thread: st
 void display_end(void);                                /* the app ends */
 
 /* ---- page.c: the app's own page for the driver display ---- */
-enum { PAGE_W = 640, PAGE_H = 480, PAGE_GAP = 100 };
+enum { PAGE_W = 640, PAGE_H = 480, PAGE_GAP = 66 };
 extern volatile unsigned page_number;
 void page_init(void);
 int page_want(int on);

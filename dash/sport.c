@@ -6,6 +6,7 @@
 
 #define GY 214.0f
 enum { CELLS_MOST = 120, PAST = 44, PAST_EVERY = 13636, PAST_EVERY_DEMO = 400, SHIFT_RPM = 5900, RPM_MOST = 7000, OPENING_MS = 2600, DONE_SHOWN_MS = 8000 };
+enum { BEGIN_MS = 100 };                             /* the two speeds that tell when a sprint began are so far apart */
 enum { SPRINT_NONE, SPRINT_READY, SPRINT_RUNS, SPRINT_DONE };
 
 static struct {
@@ -14,7 +15,7 @@ static struct {
   struct { float x, y, m, heat; } cell[CELLS_MOST];
   int cells;
   float best;                                        /* the hardest corner so far */
-  int sprint, begins; u32 sprint_from, sprint_ms, sprint_done, stood, speed_at; float speed_was, fastest;
+  int sprint, begins, known; u32 sprint_from, sprint_ms, sprint_done, stood, speed_at, first_at; float speed_was, first, fastest;
   float past[PAST], sum, sum_s; int pasts; u32 past_at;                /* the speed of the last ten minutes; below 0: not known then */
   int miles;
 } s;
@@ -80,7 +81,7 @@ static void page_grip(canvas *c, const dash_car *v, u32 ticks)
     sans(c, s.sprint == SPRINT_RUNS ? "RUNNING" : s.sprint == SPRINT_DONE ? "ABOUT" : "READY", 122, 399, s.sprint == SPRINT_RUNS ? LIVE : INK, CV_LEFT);
     seg(c, t, 518, 399, 50, s.sprint == SPRINT_DONE ? INK : LIVE, NIGHT, CV_RIGHT);
   } else if (g_known) {
-    tenths(t, g);
+    tenths(t, v->has & CAR_QUICK ? v->grip : g);
     sans(c, "GRIP", 118, 377, LABEL, CV_LEFT);
     sans(c, "NOW", 118, 399, INK, CV_LEFT);
     seg(c, t, 170, 399, 44, LIVE, NIGHT, CV_LEFT);
@@ -247,20 +248,27 @@ void sport_miles(int miles) { s.miles = miles; }
  * from the first two speeds after it; so is the moment it passed the goal. A start that is no sprint is left alone. */
 static float goal(void) { return s.miles ? 26.8224f : 27.7778f; }
 u32 sport_sprint_ms(void) { return s.sprint == SPRINT_DONE ? s.sprint_ms : 0; }
+void sport_sets_off(u32 ticks)
+{
+  if (s.sprint != SPRINT_READY) return;
+  s.sprint = SPRINT_RUNS; s.sprint_from = ticks; s.begins = 0; s.known = 1; s.fastest = 0;
+}
+void sport_other_speed(void) { if (s.sprint == SPRINT_RUNS) s.sprint = SPRINT_NONE; }
 void sport_speed(u32 ticks, float v)
 {
   u32 gap = since(ticks, s.speed_at);
   float was = s.speed_was, dt = (float)gap / 1000;
   s.speed_at = ticks; s.speed_was = v;
   if (gap > 2500) { s.sprint = v < 0.3f ? SPRINT_READY : SPRINT_NONE; s.stood = ticks; return; }
+  if (v < 0.3f && s.sprint == SPRINT_RUNS && s.known && since(ticks, s.sprint_from) < 1500) return;       /* it has set off, and the speed is on its way */
   if (v < 0.3f) { if (s.sprint != SPRINT_DONE || since(ticks, s.sprint_done) > DONE_SHOWN_MS) s.sprint = SPRINT_READY; s.stood = ticks; return; }
-  if (s.sprint == SPRINT_READY) { s.sprint = SPRINT_RUNS; s.sprint_from = s.stood; s.begins = 1; s.fastest = v; return; }
+  if (s.sprint == SPRINT_READY) { s.sprint = SPRINT_RUNS; s.sprint_from = s.stood; s.begins = 1; s.known = 0; s.first = s.fastest = v; s.first_at = ticks; return; }
   if (s.sprint != SPRINT_RUNS) return;
-  if (s.begins && gap) {
+  if (s.begins && since(ticks, s.first_at) >= BEGIN_MS) {
     s.begins = 0;
-    if (v > was) {                                   /* back along the line through both to where it stood */
-      float back = was * dt / (v - was) * 1000, most = (float)(ticks - gap - s.stood);
-      s.sprint_from = ticks - gap - (u32)(back < most ? back : most);
+    if (v > s.first) {                               /* back along the line through both to where it stood */
+      float back = s.first * (float)since(ticks, s.first_at) / (v - s.first), most = (float)(s.first_at - s.stood);
+      s.sprint_from = s.first_at - (u32)(back < most ? back : most);
     }
   }
   if (v > s.fastest) s.fastest = v;
@@ -297,7 +305,7 @@ void sport_beat(const dash_car *now, u32 ticks)
     if (now->has & CAR_G && hyp(x, y) > 10) { if (away < 17) h = 1; else if (away < 34 && h < 0.4f) h = 0.4f; }
     s.cell[i].heat = h;
   }
-  if (now->has & CAR_G && m_abs(now->side) > s.best) s.best = m_abs(now->side);
+  if (now->has & CAR_G) { float corner = now->has & CAR_QUICK ? now->corner : m_abs(now->side); if (corner > s.best) s.best = corner; }
   /* the last ten minutes: the newest bar grows into the mean of its time */
   if (!s.pasts) push(-1);
   for (i = 0; since(ticks, s.past_at) >= every && i <= PAST; i++) { s.past_at += every; s.sum = s.sum_s = 0; push(-1); }
@@ -319,6 +327,7 @@ u32 sport_sign(int page, u32 ticks)
   if ((s.opening && since(ticks, s.begun) < OPENING_MS + 200) || ((v->has & CAR_DOORS) && v->doors) || ((v->has & CAR_RPM) && v->rpm > SHIFT_RPM)) return stir(k, ticks);
   if (page == SPORT_GRIP) {
     k = stir(stir(stir(k, steps(v->side, 200)), steps(v->ahead, 200)), steps(s.best, 10));
+    if (v->has & CAR_QUICK) k = stir(k, steps(v->grip, 10));
     for (i = 0; i < s.cells; i++) k = stir(k, steps(s.cell[i].heat, 16));
     k = stir(stir(k, (u32)s.sprint), s.sprint == SPRINT_RUNS ? (since(ticks, s.sprint_from)) / 100 : s.sprint == SPRINT_DONE ? (u32)(since(ticks, s.sprint_done) < DONE_SHOWN_MS) : 0);
     return stir(stir(k, steps(v->rpm, 0.01f)), (u32)v->gear);

@@ -178,7 +178,8 @@ private:
   {
     static struct { const char *name; int v; } told[32];
     unsigned i = 0;
-    for (; i < 32 && told[i].name && !same(told[i].name, name); i++) ;
+    for (; i < 32 && told[i].name && told[i].name != name; i++) ;                                  /* mostly the very same text in memory */
+    if (i < 32 && !told[i].name) for (i = 0; i < 32 && told[i].name && !same(told[i].name, name); i++) ;
     if (i < 32 && told[i].name && told[i].v == v) return;
     QObject *root = reinterpret_cast<QObject *>(view->rootObject());
     if (!root) return;

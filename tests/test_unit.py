@@ -2096,9 +2096,9 @@ def pageslow():
     Dim.begin(); connected(); live(); press(7, 4); press(6, 3); until(lambda: props["now"] == 2, 4000); advance(1000)
     check("CarPlay has its pictures beside our page", re.search(r"\[speed\] a second: (59|60) came, (59|60) decoded, (59|60) drawn", (advance(11000), the_log())[1]), re.findall(r".*\[speed\].*", the_log())[-2:])
     Slow.ms = 70; advance(12000); Slow.ms = 0
-    check("the middle screen falls behind: our page is painted less often", "a picture every 200 ms from now on" in the_log() and "a picture is lost" not in the_log(), re.findall(r".*\[page\].*", the_log()))
-    advance(70000); check("and as often as before when that is over", bool(re.search(r"\[page\] a picture every 100 ms again", the_log())), re.findall(r".*\[page\].*", the_log()))
-    gap = inside("gap", "page"); w32(gap, 800); place(2); advance(3000); check("nor less often when CarPlay is not on the screen", u32(gap) == 100, u32(gap))
+    check("the middle screen falls behind: our page is painted less often", "a picture every 132 ms from now on" in the_log() and "a picture is lost" not in the_log(), re.findall(r".*\[page\].*", the_log()))
+    advance(70000); check("and as often as before when that is over", bool(re.search(r"\[page\] a picture every 66 ms again", the_log())), re.findall(r".*\[page\].*", the_log()))
+    gap = inside("gap", "page"); w32(gap, 800); place(2); advance(3000); check("nor less often when CarPlay is not on the screen", u32(gap) == 66, u32(gap))
 
 
 def pagebad():

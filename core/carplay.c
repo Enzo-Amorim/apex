@@ -14,6 +14,7 @@
 #include "internal.h"
 #include "h264.h"
 
+volatile unsigned carplay_came, carplay_drawn, carplay_delay;
 volatile int carplay_lent, carplay_route, carplay_link, carplay_size, carplay_live, carplay_x, carplay_y, carplay_w, carplay_h;
 static volatile int wanted, full, new_size, presses, ending;      /* from the page. ending 1: the app is being closed, 2: all is put back */
 
@@ -468,6 +469,7 @@ static h264_sps stream_is;
  * the unit's own size. read_ring() finds the pictures all the same, as it goes by `put` only. This runs from an iPhone's connection on, as the
  * unit's own CarPlay page may be the one that asks for the pictures. */
 static struct { u32 hidden, slipped; } gate;
+static HANDLE news;                                    /* something has come into the ring: for worker() */
 
 static int first_is_large(void)                        /* at `got`: 8 bytes of time with their length, a picture's length, its first unit's length, that unit */
 {
@@ -495,6 +497,7 @@ static DWORD guard(void *unused)
       if (player_gets == NONE && *(volatile u32 *)(ring->data + ring->got % RING) == 8) { ring->got = ring->put; ring->used = 0; gate.hidden++; }
     }
     left = ring->got;
+    SetEvent(news);
     int others = ring->used || ring->stop;
     if (others) SetEvent(ring_event);
     ReleaseMutex(ring_lock);
@@ -532,6 +535,7 @@ void set_start_codes(u8 *p, u32 n)
   for (i = 0; i < n; i += 4 + k) { UNIT_BYTES; memcpy(p + i, code, 4); }
 }
 
+static u32 apart_by[5];                                /* Apex: how the pictures come: up to 20 ms after the one before, 40, 60, 100, more */
 static void show_picture(u32 n, u32 now)
 {
   static int odd;
@@ -539,6 +543,7 @@ static void show_picture(u32 n, u32 now)
   set_start_codes(picture, n);
   h264_look(&i, picture, n);
   if (!i.starts || i.bad) { if (odd++ < 5) { char h[80]; LOGE("[ring] %u bytes that are no H.264: %s", n, hex_text(h, sizeof h, picture, n, 16)); } return; }
+  if (count.pictures) { u32 g = now - came; apart_by[g <= 20 ? 0 : g <= 40 ? 1 : g <= 60 ? 2 : g <= 100 ? 3 : 4]++; }
   count.pictures++; count.bytes += n; came = now;
   if (n > count.most) count.most = n;
   if (i.sps) {
@@ -674,6 +679,9 @@ static void speed(u32 now)
   if (room < least) least = room;
   if (t < 5000) return;
   LOG("[speed] a second: %u came, %u decoded, %u drawn; the decoder's queue had at least %d places free", (count.pictures - came_then) * 1000 / t, (video_pictures - decoded_then) * 1000 / t, (screen_drawn - drawn_then) * 1000 / t, least);
+  LOG("[speed] they came %u times within 20 ms of the one before, %u within 40, %u within 60, %u within 100, %u later", apart_by[0], apart_by[1], apart_by[2], apart_by[3], apart_by[4]);
+  memset(apart_by, 0, sizeof apart_by);
+  carplay_came = (count.pictures - came_then) * 1000 / t; carplay_drawn = (screen_drawn - drawn_then) * 1000 / t;
   dim_watch((count.pictures - came_then) * 1000 / t, (video_pictures - decoded_then) * 1000 / t, (screen_drawn - drawn_then) * 1000 / t);
   from = now | 1; came_then = count.pictures; decoded_then = video_pictures; drawn_then = screen_drawn; least = room;
 }
@@ -695,8 +703,13 @@ static DWORD worker(void *unused)
   int ready = 0;
   (void)unused;
   touch_stack(8);
-  for (;; Sleep(ready ? 4 : 100)) {
+  u32 had = 0;
+  /* Apex: not every 4 ms, but as soon as guard() has seen a picture come; every 4 ms all the same, for all that has no signal */
+  for (;; ready ? (void)WaitForSingleObject(news, 4) : Sleep(100)) {
     u32 now = GetTickCount();
+    int fresh = count.pictures != had;                 /* one was just handed over: the next is not due for a while */
+    had = count.pictures;
+    display_beat(now);
     if (trying && (ending || (int)(now - trying) > SETTLE_MS)) { trying = 0; no_mark(L"full-try"); }
     if (ending) {                                      /* the unit's own CarPlay page comes next, perhaps: it needs the unit's size */
       if (ready && carplay_size && look()) { if (is.told) set_told(0); set_settings(0); log_sync(); }
@@ -705,7 +718,7 @@ static DWORD worker(void *unused)
       if (phase >= WAITING) end_live(LIVE_NO);
       return 0;
     }
-    if (ready && now - listed > 2000) { listed = now; programs(); }
+    if (ready && now - listed > 2000 && (phase != OURS || fresh || now - listed > 4000)) { listed = now; programs(); }      /* it takes a while: right after a picture, not when one is due */
     int go = wanted && full;
     int news = phase >= OURS && ready && menu_news(now);
     if (news || now - looked >= (phase || !ready ? 40u : 250u)) {
@@ -829,6 +842,8 @@ static int apart(u32 a, u32 b) { int d = (int)(a - b); return d < 0 ? -d : d; }
 
 /* A touch is passed on when the page says that it was pressed. The unit does not tell the page of every swipe, so one that begins on the
  * picture is passed on without that; a tap is not, as it may be meant for something of the unit's over the picture. */
+enum { SWIPE_DOTS = 16 };                              /* two and a half millimetres; it was 24 */
+static HANDLE press_news;
 static DWORD fingers(void *unused)
 {
   static touch t[64];
@@ -837,7 +852,8 @@ static DWORD fingers(void *unused)
   u32 before = 0, named_at = 0;
   (void)unused;
   touch_stack(4);
-  for (;; Sleep(carplay_live == LIVE_YES ? 8 : 200)) {
+  /* Apex: at once when the page says that it was pressed, else every 4 ms instead of 8 */
+  for (;; carplay_live == LIVE_YES ? (void)WaitForSingleObject(press_news, 4) : Sleep(200)) {
     u32 k[4] = { 0 }, thread, now = GetTickCount();
     int n = 0, i, from = -1;
     if (full != mode) { mode = full; done = presses; waits = 0; before = now | 1; }      /* what was touched in the other place is not for this one */
@@ -858,12 +874,12 @@ static DWORD fingers(void *unused)
     int swipe = 0;
     if (from >= 0 && !pressed && now - named_at > 100) {       /* until then DiPO.exe may still have what was just passed on */
       const touch *f = &t[from];
-      for (i = from + 1; i < n; i++) if (t[i].down && apart(t[i].x, f->x) + apart(t[i].y, f->y) > 24) swipe = 1;
+      for (i = from + 1; i < n; i++) if (t[i].down && apart(t[i].x, f->x) + apart(t[i].y, f->y) > SWIPE_DOTS) swipe = 1;
       /* what is outside the picture is kept as "up, in its corner": this one came in from there */
       if (from && !f[-1].down && f[-1].x == (u32)carplay_x && f[-1].y == (u32)carplay_y && whole(f->time) - whole(f[-1].time) < 60) swipe = 0;
     }
     if (from < 0 || (!pressed && !swipe)) {
-      if (pressed && ++waits > 50) {
+      if (pressed && ++waits > 100) {
         LOGD("[touch] a press that DiPO.exe does not have; %d kept, the last one %u ms ago, clock %u", n, n ? now - whole(t[n - 1].time) : 0, now);
         done = presses; waits = 0;
       }
@@ -878,14 +894,14 @@ static DWORD fingers(void *unused)
   return 0;
 }
 
-void carplay_start(void) { pieces_init(); map_remembered(); first_size(); thread_start("carplay", worker, 0, 128 * 1024, 249); thread_start("fingers", fingers, 0, 0, 249); }
+void carplay_start(void) { pieces_init(); page_init(); dim_bad = has_mark(L"page-try"); if (dim_bad) { LOGE("[page] the last start ended within the first minute of the page on the driver display"); keep_mark(L"page-try", 0); } map_remembered(); first_size(); news = CreateEventW(0, 0, 0, 0); press_news = CreateEventW(0, 0, 0, 0); thread_start("carplay", worker, 0, 128 * 1024, 249); thread_start("fingers", fingers, 0, 0, 249); }
 void carplay_resize(void) { new_size = 1; }
 void carplay_show(int on) { if (on && carplay_live < 0) carplay_live = LIVE_NO; wanted = on; }
 void carplay_on(int place) { full = place; }
-void carplay_press(void) { presses++; }
+void carplay_press(void) { presses++; SetEvent(press_news); }
 void carplay_end(void)
 {
-  display_show(0);                                     /* the driver display is the car's again */
+  display_end();                                       /* the driver display is the car's again */
   ending = 1;
   for (int i = 0; i < 100 && (ending != 2 || display_state > 0); i++) Sleep(20);
   screen_end();

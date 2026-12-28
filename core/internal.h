@@ -46,7 +46,7 @@ void map_stop(void);
 const u8 *map_look(const u8 **uv, int *w, int *h);     /* the newest picture. display.c's thread only; it stays valid until its next call */
 
 /* ---- display.c ---- */
-enum { DISPLAY_NONE = -1, DISPLAY_OFF, DISPLAY_MAP };  /* NONE: no other screen that can be drawn on */
+enum { DISPLAY_NONE = -1, DISPLAY_OFF, DISPLAY_ON };  /* NONE: no other screen that can be drawn on; ON: its thread runs */
 extern volatile int display_state;
 extern unsigned display_drawn, display_ms;
 typedef struct { void *it; u8 *va; u32 at, bytes, about[8]; } piece;      /* memory that the graphics can read too: ours, not cached; where it is; what the unit's EGL wants to know of it */
@@ -54,11 +54,27 @@ void pieces_init(void);
 int piece_make(piece *p, u32 stride, u32 rows);        /* stride: a multiple of 64 */
 void piece_end(piece *p);
 void display_crashed(void);                            /* the car's own picture back, before anything else */
-void display_show(int what);
+void display_map(int on);                              /* map.c: there is a map of the iPhone's to show, or none any more */
+void display_beat(u32 now);                            /* carplay.c's thread: starts it whenever something is to be shown there */
+void display_end(void);                                /* the app ends */
+
+/* ---- page.c: the app's own page for the driver display ---- */
+enum { PAGE_W = 640, PAGE_H = 480, PAGE_GAP = 100 };
+extern volatile unsigned page_number;
+void page_init(void);
+int page_want(int on);
+void page_wait(void);
+void page_pace(int bad);
+void page_hold(void);                                  /* between these two its rows do not change */
+void page_free(void);
+int page_changed(int j, u32 since);                    /* row j is newer than picture number `since` */
+void page_row(u32 *row, int j, int w, int below);
 
 /* ---- convert.c ---- */
 void row_colours(u32 *to, const u8 *y, const u8 *uv, int n);
 void row_mixed(u8 *to, const u8 *u, const u8 *v, int n);
+int row_swapped(u32 *to, const u8 *from, int n, int *first, int *end, int *all);
+void row_over(u32 *row, const u32 *over, int n);
 
 /* ---- video.c ---- */
 extern volatile int video_failed;                      /* 1: the decoder cannot be had */

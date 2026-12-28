@@ -4,15 +4,16 @@
  * where the picture is in memory, how large it is and in which format. The numbers are those of Linux's rcar_du_regs.h. The middle screen is
  * 768 x 1024; what is on another output goes to another screen.
  *
- *   display_show: draws into the pictures of the layers that are not on the middle screen: the
- *                 iPhone's map (map.c) until it ends. What was there is put back.
+ *   show_thread: draws into the pictures of the layers that are not on the middle screen: the iPhone's map (map.c), the app's own page (page.c), or
+ *                that page over the map (dim_source), until there is nothing to show. What was there is put back.
  *
  * The car goes on drawing its own map. Painted over, each new one of it was seen for a moment. So the layer is led to memory that the
  * car never draws in (`aside`): the car draws and changes its two pictures as before, but neither is on show. Its display driver (DTD.dll) sets
  * the two addresses only when the unit starts; a change of picture is one bit in the layer's mode. While the car
  * has no map it hides the layer: then the output's order is written too, which says that the layer is there. No other register is written.
  *
- * Nothing here runs before it is asked for. From Lysview 2.0 by Zephyre195, without its other pictures; how often it draws is map.c's map_gap(). */
+ * Nothing here runs before it is asked for. From Lysview 2.0 by Zephyre195, without its other pictures; how often it draws is map.c's map_gap().
+ * Changed for Apex on 28 Dec 2026: the app's own page, alone or over the map. */
 #include "internal.h"
 
 volatile int display_state;                            /* DISPLAY_... */
@@ -119,7 +120,9 @@ static int planes(plane *p, int tell)
 /* ---- drawing over the other screens ---- */
 static struct { u32 at, bytes, stamp; u8 *va, *old; } buffer[MOST_BUFFERS];
 static int buffers;
-static volatile int wanted;                            /* what display_show was last called with */
+static volatile int chosen = SHOW_PHONE, map_there, over;      /* dim_source; display_map; display_end */
+volatile int dim_shown, dim_bad;
+static int to_show(void) { return over ? 0 : (map_there ? chosen & SHOW_PHONE : 0) | (dim_paint ? chosen & SHOW_PAGE : 0); }
 
 static u32 colour(int kind, int r, int g, int b)
 {
@@ -152,7 +155,15 @@ static void row_of(u32 *row, const plane *p, int k, const u8 *y, const u8 *uv, i
   for (; i < p->w; i++) row[i] = 0xFF000000u;
 }
 
-static int make_ready(const plane *p, const u8 *y, const u8 *uv, int w, int h)
+/* row j of the layer: the map, if there is one (y), and the page over it, if it is to be there; its rows are held (page_hold) */
+static void row_show(u32 *row, const plane *p, int j, const u8 *y, const u8 *uv, int w, int h, int paged)
+{
+  if (y) row_of(row, p, j - top_of(p), y, uv, w, h);
+  else for (int i = 0; i < p->w; i++) row[i] = 0xFF000000u;
+  if (paged) page_row(row, j, p->w, y != 0);
+}
+
+static int make_ready(const plane *p, const u8 *y, const u8 *uv, int w, int h, int paged)
 {
   u32 dots = (u32)p->w * (u32)p->h;
   if (dots > ready_dots) {
@@ -160,7 +171,9 @@ static int make_ready(const plane *p, const u8 *y, const u8 *uv, int w, int h)
     ready = ihu_alloc(dots * 4); ready_dots = ready ? dots : 0;
     if (!ready) return 0;
   }
-  for (int j = 0; j < p->h; j++) row_of(ready + j * p->w, p, j - top_of(p), y, uv, w, h);
+  if (paged) page_hold();
+  for (int j = 0; j < p->h; j++) row_show(ready + j * p->w, p, j, y, uv, w, h, paged);
+  if (paged) page_free();
   return 1;
 }
 
@@ -337,19 +350,25 @@ static void aside_end(void)
 
 /* The map goes where nothing is on show, then the layer is led there: no half picture is seen. Row by row, each from the processor's own fast memory,
  * and the black above and below only once: the whole picture made ready first, and then copied, took 20 ms beside the middle screen. */
-static void aside_show(const plane *p, const u8 *y, const u8 *uv, int w, int h)
+/* Of a page alone, only the rows that are new to this one of the two pictures. */
+static void aside_show(const plane *p, const u8 *y, const u8 *uv, int w, int h, int paged)
 {
-  static u32 row[2048] __attribute__((aligned(64)));
-  static int was_h;
+  static u32 row[2048] __attribute__((aligned(64))), has[2];
+  static int was_h, was_paged;
   aside.slot ^= 1;
   u8 *to = aside.va + (aside.slot ? aside.room : 0);
   int top = top_of(p), all = !(aside.bordered >> aside.slot & 1);
-  if (h != was_h) { was_h = h; aside.bordered = 0; all = 1; }
+  if (!y) h = 0;
+  if (h != was_h || paged != was_paged) { was_h = h; was_paged = paged; aside.bordered = 0; all = 1; }
   aside.bordered |= 1 << aside.slot;
-  for (int j = all ? 0 : top; j < (all || top + h > p->h ? p->h : top + h); j++) {
-    row_of(row, p, j - top, y, uv, w, h);
+  if (paged) page_hold();
+  int from = all || !y ? 0 : top, end = all || !y || top + h > p->h ? p->h : top + h;
+  for (int j = from; j < end; j++) {
+    if (!all && !y && !page_changed(j, has[aside.slot])) continue;
+    row_show(row, p, j, y, uv, w, h, paged);
     copy_large(to + p->start + (u32)j * p->stride, (const u8 *)row, (u32)p->w * 4);
   }
+  if (paged) { has[aside.slot] = page_number; page_free(); }
   (void)*(volatile u32 *)(to + p->bytes - 4);          /* read back: all has arrived there */
   lead(aside.reg, aside.at + (aside.slot ? aside.room : 0), aside.at + (aside.slot ? aside.room : 0));
   aside.led = GetTickCount(); aside.leads++;
@@ -374,20 +393,28 @@ static void put_back(void)
 static DWORD show_thread(void *unused)
 {
   static plane p[MOST_PLANES];
-  u32 window = 0, taken = 0, before[MOST_PLANES] = { 0 }, began = GetTickCount(), drawn = 0, changed = 0, spent = 0, number = 1, seen = 0, last = 0, cost = 0, shown = 0;
-  int what = (int)(u32)unused, there = 0, end = DISPLAY_OFF;      /* not `wanted`, which may be another by now */
+  u32 window = 0, taken = 0, before[MOST_PLANES] = { 0 }, began = GetTickCount(), drawn = 0, changed = 0, spent = 0, number = 1, seen = 0, page_seen = 0, page_since = 0, last = 0, cost = 0, shown = 0;
+  int there = 0, end = DISPLAY_OFF, was = 0;
+  (void)unused;
   touch_stack(8);
   ready_plane = -1;
   planes(p, 1);
   for (;;) {
     u32 t = GetTickCount();
-    if (wanted != what) break;
+    int show = to_show();
+    if (!show) break;
     if (t - window >= 10000) { window = t; aside.again = 0; aside.tries = 0; }      /* only a car that does it all the time is given way to */
     const u8 *y = 0, *uv = 0;
     unsigned newest = map_pictures;
     int w = 0, h = 0;
-    if (!(y = map_look(&uv, &w, &h))) { if (buffers || aside.on) put_back(); Sleep(100); continue; }
-    if (seen != newest && t - last >= (u32)map_gap() && t - last >= 2 * cost && video_room() > 18) { number++; last = t; seen = newest; }
+    int paged = page_want(show & SHOW_PAGE);
+    if (show & SHOW_PHONE) y = map_look(&uv, &w, &h);
+    if (!y && !paged) { if (buffers || aside.on) put_back(); dim_shown = 0; Sleep(show & SHOW_PAGE ? 20 : 100); continue; }
+    int now = (y ? SHOW_PHONE : 0) | (paged ? SHOW_PAGE : 0);
+    if (now != was) { LOG("[screen] to show: %s", now == SHOW_PHONE ? "the iPhone's map" : now == SHOW_PAGE ? "our page" : "our page over the iPhone's map"); was = now; seen = newest - 1; last = t - 1000; cost = 0; }
+    if (paged && !page_since) { page_since = t | 1; keep_mark(L"page-try", 1); }
+    if (page_since > 1 && (int)(t - page_since) > 60000) { page_since = 1; keep_mark(L"page-try", 0); }      /* a minute went well: that is not tried again in this run */
+    if (((y && seen != newest) || (paged && page_seen != page_number)) && t - last >= (y ? (u32)map_gap() : 30u) && t - last >= 2 * cost && (carplay_live != LIVE_YES || video_room() > (y ? 18 : 14))) { number++; last = t; seen = newest; page_seen = page_number; }
     int n = planes(p, 0);
     for (int i = 0; i < n; i++) {
       if (p[i].middle || !p[i].kind || (p[i].hidden && aside_never)) continue;      /* a hidden one painted over would show the car's own map at every change */
@@ -409,7 +436,8 @@ static DWORD show_thread(void *unused)
         if (before[i] != 1u + (u32)p[i].shown) { before[i] = 1u + (u32)p[i].shown; changed++; }      /* unseen now */
         if (shown == number && !again && !(p[i].hidden && aside.tries < 20)) continue;
         u32 s = GetTickCount();
-        aside_show(&p[i], y, uv, w, h);
+        aside_show(&p[i], y, uv, w, h, paged);
+        dim_shown = now;
         shown = number; drawn++; display_drawn++; cost = GetTickCount() - s; spent += cost; display_ms += cost;
         continue;
       }
@@ -424,30 +452,41 @@ static DWORD show_thread(void *unused)
       u32 s = GetTickCount();
       if (ready_plane != i || ready_number != number) {
         ready_plane = -1;
-        if (!make_ready(&p[i], y, uv, w, h)) continue;
+        if (!make_ready(&p[i], y, uv, w, h, paged)) continue;
         ready_plane = i; ready_number = number;
       }
       int other = c >= 0 && p[i].shown;                /* the one on show first */
       go_over(&p[i], buffer[other ? c : b].va);
       if (c >= 0) go_over(&p[i], buffer[other ? b : c].va);
       buffer[b].stamp = number;
+      dim_shown = now;
       drawn++; display_drawn++; cost = GetTickCount() - s; spent += cost; display_ms += cost;      /* never more than half of the time: the middle screen comes first */
     }
     if (!there && t - began > 2000) { end = DISPLAY_NONE; break; }
     Sleep(5);
   }
+  page_want(0);
   put_back();
+  if (page_since > 1) keep_mark(L"page-try", 0);
+  dim_shown = end == DISPLAY_NONE ? -1 : 0;
   LOG("[screen] over: drawn %u times in %u ms, the car's own picture changed %u times in %u ms; it took the layer back %u times", drawn, spent, changed, GetTickCount() - began, taken);
   display_state = end;
   return 0;
 }
 
-void display_show(int what)                            /* 0: off, 1: the iPhone's map */
+void display_map(int on) { map_there = on; }
+void dim_source(int show) { chosen = show & SHOW_BOTH; }
+void display_end(void) { over = 1; }
+void display_beat(u32 now)
 {
-  if (!what) { wanted = 0; return; }
-  if (display_state > 0) return;
-  if (!dll_load("libomxr_core.dll")) { display_state = DISPLAY_NONE; return; }      /* an IHU 3.0: another chip, whose addresses are not these. Nothing of it is touched */
-  wanted = what;
-  display_state = what;
-  if (!thread_start("driver display", show_thread, (void *)what, 0, 252)) display_state = DISPLAY_NONE;
+  static u32 ended;
+  if (display_state > 0 || !to_show()) { if (display_state > 0) ended = 0; return; }
+  if (display_state == DISPLAY_NONE) {                 /* no screen that can be drawn on: looked for again every ten seconds */
+    if (!ended) ended = now | 1;
+    if ((int)(now - ended) < 10000) return;
+    ended = 0;
+  }
+  if (!dll_load("libomxr_core.dll")) { display_state = DISPLAY_NONE; dim_shown = -1; return; }      /* an IHU 3.0: another chip, whose addresses are not these. Nothing of it is touched */
+  display_state = DISPLAY_ON;
+  if (!thread_start("driver display", show_thread, 0, 0, 252)) { display_state = DISPLAY_NONE; dim_shown = -1; }
 }

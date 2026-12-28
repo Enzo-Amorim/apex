@@ -250,7 +250,7 @@ int map_gap(void) { return dim_rate > 30 ? 15 : 30; }  /* ms from one picture on
 static void step_aside(const char *why)
 {
   strikes = 0;
-  if (!slow++) { LOGE("[map] the middle screen falls behind beside it (%s): not drawn any more", why); display_show(0); }
+  if (!slow++) { LOGE("[map] the middle screen falls behind beside it (%s): not drawn any more", why); display_map(0); }
   else { LOGE("[map] and still does (%s): not decoded any more either", why); stop(); over = 1; }
 }
 /* at once: pictures of the middle screen wait for their decoder, which loses them, and with them the stream, when 24 do. Not in its first three
@@ -268,6 +268,7 @@ static void look_at_middle(u32 now)
 void dim_watch(u32 came, u32 decoded, u32 drawn)
 {
   int bad = (came >= 10 && decoded * 100 < came * 85) || (came >= 30 && drawn < 20);
+  page_pace(bad);
   if (!on || !stream || slow > 1 || !bad) { strikes = 0; return; }
   LOG("[map] the middle screen does badly beside it: a second, %u came, %u decoded, %u drawn", came, decoded, drawn);
   if (++strikes == 2) step_aside("on the whole");
@@ -286,7 +287,7 @@ static void numbers(u32 now)                           /* every five seconds: wh
 
 void map_beat(u32 now, int session)                    /* session: 3, 4: an iPhone is connected with CarPlay */
 {
-  static u32 looked, taken, drawn_at, tries_at, held, since, attached;
+  static u32 looked, taken, tries_at, held, since, attached;
   static int tries, phone_was;
   if (changed) {
     changed = 0; tries = 0; slow = slow > 1 ? slow : 0; strikes = 0;
@@ -295,7 +296,7 @@ void map_beat(u32 now, int session)                    /* session: 3, 4: an iPho
     else if (dim_state <= 0) dim_state = DIM_WAITS;
   }
   if (!on) {                                           /* what the iPhone sends already is decoded on, unseen: turned on again, it needs every picture */
-    if (display_state == DISPLAY_MAP) display_show(0);
+    display_map(0);
     if (!active || now - taken < 8) return;
     taken = now;
     if (!dipo_peek(AT(infos), &is, sizeof is) || is.came != was.came || is.came == is.ended) { stop(); active = stream = 0; return; }
@@ -343,8 +344,7 @@ void map_beat(u32 now, int session)                    /* session: 3, 4: an iPho
     was = is;
     int live = stream && frames && !need_key && !map_failed && !slow;
     dim_state = stream && map_failed ? DIM_NO_DECODER : slow ? DIM_TOO_SLOW : !phone && !stream ? DIM_WAITS : told != dim_rate || (stream && over) ? DIM_REPLUG : live ? DIM_LIVE : (stream && wants_key) || now - since < 20000 ? DIM_ASKED : DIM_NONE;
-    if (live && display_state <= 0 && (display_state != DISPLAY_NONE || !drawn_at || now - drawn_at > 10000)) { drawn_at = now | 1; display_show(1); }
-    if (!live && display_state == DISPLAY_MAP) display_show(0);
+    display_map(live);
     numbers(now);
   }
   look_at_middle(now);
@@ -352,7 +352,7 @@ void map_beat(u32 now, int session)                    /* session: 3, 4: an iPho
   ask_for_key(now, session);
 }
 
-void map_gone(void) { stop(); stream = active = 0; there = 0; tried = 0; if (on) dim_state = DIM_WAITS; }      /* DiPO.exe has ended, and with it all that was in it */
+void map_gone(void) { stop(); display_map(0); stream = active = 0; there = 0; tried = 0; if (on) dim_state = DIM_WAITS; }      /* DiPO.exe has ended, and with it all that was in it */
 void dim_map(int rate)
 {
   if (rate) dim_rate = rate > 30 ? 60 : 30;

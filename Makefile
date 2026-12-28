@@ -7,15 +7,16 @@ TITLE   := $(shell sed -n 's/^ApplicationName *= *\([^;]*[^; ]\).*/\1/p' app.con
 IHU_SDK := $(SDK)
 APP :=
 SRCS :=
+DASH ?= dash
 include $(SDK)/sdk.mk
 .DEFAULT_GOAL := unit
 
-BASE  := -I$(B)/gen $(IHU_CFLAGS) -Wextra -Wno-unused-parameter -Wframe-larger-than=3900 -Ivendor/libc -Icore -Idash -Iapp '-DAPP_VERSION="$(VERSION)"' '-DAPP_NAME="$(TITLE)"'
+BASE  := -I$(B)/gen $(IHU_CFLAGS) -Wextra -Wno-unused-parameter -Wframe-larger-than=3900 -Ivendor/libc -Icore -I$(DASH) -Iapp '-DAPP_VERSION="$(VERSION)"' '-DAPP_NAME="$(TITLE)"'
 SOFT  := $(filter-out -W% -mfpu=%,$(IHU_CFLAGS)) -Ih264 -Ih264/libc -Ivendor/libc -Ithird_party/ffmpeg -w -std=c11 -fno-math-errno -ffunction-sections -fdata-sections -DHAVE_AV_CONFIG_H -mfpu=neon
 FF    := $(filter-out %_template.c %/neon.S %/asm.S,$(wildcard third_party/ffmpeg/lib*/*.c third_party/ffmpeg/lib*/arm/*.c third_party/ffmpeg/lib*/arm/*.S))
 SOFT_OBJS := $(addprefix $(B)/obj/,$(addsuffix .o,$(FF) h264/decoder.c h264/back.S))
-OBJS  := $(addprefix $(B)/obj/,$(addsuffix .o,$(wildcard core/*.c dash/*.c app/*.c app/*.cpp))) $(B)/obj/crt0.o $(B)/obj/ihulib.o $(B)/obj/entry.o $(B)/obj/late.o
-LIBS  := $(B)/lib/libihu_qt.a $(B)/lib/Qt5Core.lib $(B)/lib/Qt5Gui.lib $(B)/lib/Qt5Quick.lib $(B)/lib/Qt5Qml.lib $(B)/lib/libihu_coredll.a $(B)/lib/coredll.lib
+OBJS  := $(addprefix $(B)/obj/,$(addsuffix .o,$(wildcard core/*.c $(DASH)/*.c app/*.c app/*.cpp))) $(B)/obj/crt0.o $(B)/obj/ihulib.o $(B)/obj/entry.o
+LIBS  := $(B)/lib/libihu_qt.a $(B)/lib/Qt5Core.lib $(B)/lib/Qt5Gui.lib $(B)/lib/Qt5Quick.lib $(B)/lib/libihu_coredll.a $(B)/lib/coredll.lib
 EXE   := $(B)/$(NAME).exe
 
 unit: $(EXE)
@@ -36,12 +37,7 @@ $(B)/obj/crt0.o $(B)/obj/ihulib.o: $(B)/obj/%.o: $(SDK)/crt/%.c
 $(B)/obj/entry.o: $(SDK)/crt/entry.s
 	@mkdir -p $(@D)
 	@clang --target=thumbv7-pc-windows-msvc -c $< -o $@
-$(B)/gen/qt.imports $(B)/gen/late.s &: app/qt.imports tools/late.py
-	@python3 tools/late.py app/qt.imports --plain $(B)/gen/qt.imports --asm $(B)/gen/late.s
-$(B)/obj/late.o: $(B)/gen/late.s
-	@mkdir -p $(@D)
-	@clang --target=thumbv7-pc-windows-msvc -c $< -o $@
-$(B)/lib/.qt: $(B)/gen/qt.imports
+$(B)/lib/.qt: app/qt.imports
 	@python3 $(SDK)/tools/ihu-cxximports.py $< --lib $(B)/lib --tmp $(B)/imports
 	@touch $@
 $(B)/lib/.ce: $(SDK)/spec/coredll.spec core/coredll_more.spec

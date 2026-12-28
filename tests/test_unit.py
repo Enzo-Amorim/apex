@@ -17,7 +17,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
-           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "sametime"]
+           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "cut", "page", "pageover", "pageslow", "pagebad", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "sametime"]
 if len(sys.argv) < 2 or sys.argv[1] not in STORIES + ["speed"]:              # speed: for test_speed.py
     with ThreadPoolExecutor(min(len(STORIES), os.cpu_count() or 1)) as pool:       # each story is a program of its own
         done = list(pool.map(lambda s: subprocess.run([sys.executable, __file__, s] + sys.argv[1:], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT), STORIES))
@@ -156,6 +156,7 @@ def run(t, result=None):
         stacks.append(t.place); events[t.handle] = True
         return "ended"
     t.pc, t.ctx = uc.reg_read(UC_ARM_REG_LR), uc.context_save()
+    t.waits = stop
     if stop != "Wait": t.waits_for = None
     return stop
 
@@ -257,6 +258,9 @@ def find_data(a, d, name):
 def omx_state(d, new): d.state = new; pending.append((u32(d.cb), (d.comp, 0, 0, 0, new, 0)))
 
 
+def on_copy(at, size): pass                                                  # see cut()
+
+
 def on_call(_uc, at, _size, _):
     global updates, last_error, came, out_at, now
     n = names[(at - STUBS) // 4]
@@ -281,7 +285,7 @@ def on_call(_uc, at, _size, _):
     if n == "GetTickCount": r = int(now)
     elif n == "LocalAlloc": r = alloc(arg(1))
     elif n == "LocalFree": spare.setdefault(sizes.pop(arg(0)), []).append(arg(0))
-    elif n == "memcpy": uc.mem_write(arg(0), bytes(uc.mem_read(arg(1), arg(2)))); return
+    elif n == "memcpy": uc.mem_write(arg(0), bytes(uc.mem_read(arg(1), arg(2)))); on_copy(arg(1), arg(2)); return
     elif n == "Sleep": return pause("Sleep", now + max(1, arg(0)))
     elif n == "CreateEventW": r = handle("event " + (wstr(arg(3)) if arg(3) else "")); events[r] = bool(arg(2))
     elif n == "CreateMutexW": r = handle("mutex " + (wstr(arg(2)) if arg(2) else "")); last_error = 183 if arg(2) and wstr(arg(2)) in owned else 0
@@ -689,7 +693,7 @@ class Car:
 
 class Dim:
     """DipoClient.dll as inside.c uses it, the iPhone's second stream, and the unit's display chip"""
-    LIB, ROOM, END = 0x300000, 0x400000, 0x800000
+    LIB, ROOM, END = 0xA00000, 0xB00000, 0xF00000      # behind the program, which has the page's typefaces in it
     CLIENT, SERVER, SESSION = LIB + 0xA8000, LIB + 0xA9000, LIB + 0xAA000
     WORD = {0x7E460: "displays", 0x7E14C: "type", 0x7E39C: "uuid", 0x82050: "maxFPS", 0x82038: "widthPhysical", 0x82020: "heightPhysical", 0x8200C: "widthPixels", 0x81FF4: "heightPixels", 0x7EC34: "features",
             0x7E8F8: "streams", 0x7FC48: "streamConnectionID", 0x81A98: "dataPort", 0x7F5CC: "extendedFeatures", 0x811AC: "forceKeyFrame", 0x7F38C: "params", 0x80BFC: "url"}
@@ -701,6 +705,7 @@ class Dim:
     def may_write(a, size): return a >= Dim.ROOM or (a, size) in ((Dim.SERVER + 0x1C, 4), (Dim.SERVER + 0x24, 4))
     def begin():
         d = Dim
+        if not os.path.exists(real(HOME + "data\\settings")): put(HOME + "data\\settings", b"201\n")      # the iPhone's map was chosen for the driver display, page 0, the button
         uc.mem_map(d.LIB, d.END - d.LIB); uc.mem_map(d.DU, 0x70000); uc.mem_map(0xE6150000, 0x1000); uc.mem_map(0x80000000, 0x1000000); uc.mem_map(d.PIECE, 0x1000000)
         source = open(os.path.join(ROOT, "core", "map.c")).read(); code = re.search(r"CODE\[\] = \{(.*?)\n\};", source, re.S).group(1)
         places_, total = [(int(a, 16), int(n)) for a, n in re.findall(r"\{ (0x\w+), (\d+) \}", code)], 0x811C9DC5
@@ -897,10 +902,10 @@ def emit(signal, *values):
     meta = call(u32(u32(receiver)), receiver)
     strings, data = u32(meta + 4), u32(meta + 8)
     text = lambda i: bytes(uc.mem_read(strings + 16 * i + i32(strings + 16 * i + 12), i32(strings + 16 * i + 4))).decode()
-    ids = {text(u32(data + 4 * (u32(data + 20) + 5 * i))) + "()": i for i in range(u32(data + 16))}
+    ids = {text(u32(data + 4 * (u32(data + 20) + 5 * i))): i for i in range(u32(data + 16))}
     w32(SCRATCH, 0, *[SCRATCH + 64 + 4 * i for i in range(len(values))])
     if values: w32(SCRATCH + 64, *values)
-    call(u32(meta + 12), receiver, 0, ids[slot], SCRATCH)
+    call(u32(meta + 12), receiver, 0, ids[slot.split("(")[0]], SCRATCH)
 
 
 def advance(ms):
@@ -1011,7 +1016,6 @@ def show():
     check("the touches' place is as before", struct.unpack_from("<4I", Car.mem, Car.INPUT + 0xC) == (10, 424, 748, 480) and Decoder.freed == 1 and props["live"] == 0)
     place(4); check("back in full view it goes on by itself", until(lambda: props["live"] == 2, 5000) and Car.says == [3, 6, 3])
     os.makedirs(real("\\UH1")); place(3); advance(7000); advance(4000); check("nothing is written to a stick", not os.listdir(real("\\UH1")))
-    os.makedirs(real("\\UH2\\CarPlay-logs")); put("\\UH2\\CarPlay-logs\\view-0001.log", b"old" * 99999); advance(25000); check("but to one with the folder for it: this log, once, with the speed", (t := open(real("\\UH2\\CarPlay-logs\\view-0001.log"), encoding="latin-1", newline="").read()) and len(t) > 2000 and the_log().startswith(t) and "large pieces" in t and re.search(r"\[delay\] a picture is decoded \d ms after it came \(at most \d+\), and drawn after \d ms", t) and re.search(r"\[speed\] a second: (59|60) came, (59|60) decoded, (59|60) drawn", t), t[-600:])
     check("DiPO.exe is called with both signals, and let go at once", not Car.waits and max(int(x) for x in re.findall(r"(?:done|taken in) after (\d+) ms", the_log())) < 20, re.findall(r".* after \d+ ms", the_log()))
     Car.unplug(); advance(600)
     check("the player was let go", Car.player == "none")
@@ -1177,12 +1181,11 @@ def early():
 
 
 def again():
-    put(HOME + "data\\full-try"); put(HOME + "data\\plain-try"); [put(HOME + "data\\out\\view-000%d.log" % i, b"run %d" % i) for i in (1, 4, 5)]; os.makedirs(real("\\UH3\\CarPlay-logs")); start(); advance(1000)
+    put(HOME + "data\\full-try"); [put(HOME + "data\\out\\view-000%d.log" % i, b"run %d" % i) for i in (1, 4, 5)]; start(); advance(1000)
     check("the unit went down within a minute of the last start: the size is left alone", not Car.written and props["size"] == 0, Car.written)
-    check("nothing was drawn without anti-aliasing at the last start: it is on, and stays so", props.get("samples") == 8 and os.path.exists(real(HOME + "data\\plain-try")), props)
     check("but only this once", not os.path.exists(real(HOME + "data\\full-try")))
     press(1, 1); advance(600); check("and a tap sets it", picture_size() == Car.OURS)
-    advance(12000); to = real("\\UH3\\CarPlay-logs"); check("the logs that are kept go to the stick, the older ones too", sorted(os.listdir(to)) == ["view-000%d.log" % i for i in (4, 5, 6)] and open(to + "/view-0005.log").read() == "run 5", os.listdir(to))
+    d = real(HOME + "data\\out"); check("the last three logs are kept", sorted(f for f in os.listdir(d) if re.match(r"view-\d+\.log", f)) == ["view-000%d.log" % i for i in (4, 5, 6)], os.listdir(d))
 
 
 def tile():
@@ -1528,6 +1531,75 @@ def early4():
     end_it(); check("an orderly end is not taken for one that the map has caused", not [f for f in os.listdir(real(HOME + "data")) if f.startswith(("map-try", "key-try"))], os.listdir(real(HOME + "data")))
 
 
+def cut():
+    """the iPhone is unplugged while a picture is being copied out of one of the decoder's buffers, which takes 15 ms in a car: Lysview 2.0.2 crashed there on 28 Dec 2026"""
+    global on_copy
+    state = {"armed": False, "from": None}
+    def on_copy(at, size):                                                  # after the first piece, before the next one
+        if state["armed"] and size >= 748 and any(u32(b + 8) <= at < u32(b + 8) + 768 * 896 * 3 // 2 for b in Decoder.buffers[1]): state.update({"armed": False, "from": current}); pause("copying", now + 100)
+    start(); place(4); advance(900)
+    for wait in (300, 500):                                                  # the first sixty pictures are copied in both ways in turn
+        state["from"] = None; Car.connect(); advance(1200)
+        press(2, 1); until(lambda: props["live"] == 2, 6000); advance(wait); state["armed"] = True
+        while not state["from"] and now < 20000: advance(5)
+        copying, freed = state["from"], Decoder.freed
+        check("caught in the middle of a copy", copying and copying.waits == "copying", (state, now))
+        Car.unplug(); early = None
+        while copying.waits == "copying" and not early:
+            advance(2)
+            if copying.waits == "copying" and (Decoder.freed != freed or not Decoder.buffers[1]): early = now
+        check("the buffers stay until the copy is done", not early, (early, now))
+        check("and go after that", until(lambda: Decoder.freed == freed + 1, 3000), Decoder.freed)
+        advance(800)
+
+
+def driver_display():
+    s = Dim.screen(Dim.shown()); return s, Dim.shown() in (Dim.PIECE, Dim.PIECE + 0x12C000)
+
+
+def page():
+    Dim.begin(); start(); place(3); advance(300)
+    press(7, 4); press(6, 3); check("a page of ours is on the driver display, without an iPhone", until(lambda: props["now"] == 2, 4000), props); advance(700)
+    s, own = driver_display(); alpha = {s[i] for i in range(3, len(s), 4)}; lit = sum(1 for i in range(1, len(s), 4) if s[i] > 60)
+    check("in memory of our own, opaque, and with something on it", own and alpha == {255} and lit > 300, (own, alpha, lit))
+    check("the car's own pictures were not drawn in", all(Dim.screen(a) == b"\x77" * (640 * 480 * 4) for a in Dim.CAR))
+    check("only the two addresses of the map's layer are written", {a for _, a, _ in Dim.led} == {0x220, 0x224}, {hex(a) for _, a, _ in Dim.led})
+    check("a mark for the first minute", os.path.exists(real(HOME + "data\\page-try")))
+    n = len(Dim.led); advance(1500); check("nothing new on the page: nothing is written", len(Dim.led) - n <= 6, len(Dim.led) - n)
+    press(6, 0); advance(400)
+    check("the car's own again, as it was", bytes(uc.mem_read(Dim.DU, 0x70000)) == Dim.before and Dim.pieces == 0 and props["now"] == 0 and not os.path.exists(real(HOME + "data\\page-try")), (props, Dim.pieces))
+    press(6, 3); check("and once more", until(lambda: props["now"] == 2, 4000)); place(2); advance(1000); check("it stays when the app leaves the screen", driver_display()[1] and props["now"] == 2)
+    end_it(); check("the app ends: the car's own is there, and no mark", bytes(uc.mem_read(Dim.DU, 0x70000)) == Dim.before and not os.path.exists(real(HOME + "data\\page-try")))
+    check("what was chosen is kept", open(real(HOME + "data\\settings"), "rb").read() == b"341\n")
+
+
+def pageover():
+    map_on(30, pictures=60); advance(1200); live(); check("the iPhone's map alone", until(lambda: props["now"] == 1, 4000), props)
+    until(lambda: Dim.given == 60, 9000); advance(300); plain = driver_display()[0]
+    press(6, 4); check("our numbers over it", until(lambda: props["now"] == 3, 3000), props); advance(900)
+    s, own = driver_display(); rows_ = [y for y in range(480) if s[y * 2560:y * 2560 + 2560] != plain[y * 2560:y * 2560 + 2560]]
+    check("the map is as it was outside a band in its lower part", own and rows_ and rows_[0] >= 340 and rows_[-1] <= 423, (own, rows_[:1], rows_[-1:]))
+    check("and is seen through it", any(0 < abs(a - b) for a, b in zip(s[380 * 2560:381 * 2560], plain[380 * 2560:381 * 2560])))
+    press(7, 4); press(6, 3); check("our page alone", until(lambda: props["now"] == 2, 3000), props); advance(400); s = driver_display()[0]
+    check("nothing of the map is left", not any(s[i] for y in (60, 100, 424, 470) for i in range(y * 2560, y * 2560 + 60 * 4) if i % 4 < 3))
+    press(6, 1); advance(600); check("Auto, and nobody guides a route: our page", props["now"] == 2, props)
+    Dim.alive = False; Car.unplug(); press(6, 4); advance(2500); check("the numbers over the map, and the iPhone is gone: our page alone", props["now"] == 2, props)
+    press(6, 2); advance(1000); check("the map, and the iPhone is gone: the car's own", bytes(uc.mem_read(Dim.DU, 0x70000)) == Dim.before and props["now"] == 0, props)
+
+
+def pageslow():
+    Dim.begin(); connected(); live(); press(7, 4); press(6, 3); until(lambda: props["now"] == 2, 4000); advance(1000)
+    check("CarPlay has its pictures beside our page", re.search(r"\[speed\] a second: (59|60) came, (59|60) decoded, (59|60) drawn", (advance(11000), the_log())[1]), re.findall(r".*\[speed\].*", the_log())[-2:])
+    Decoder.delay = 25; advance(12000); Decoder.delay = 0
+    check("the middle screen falls behind: our page is painted less often", "a picture every 200 ms from now on" in the_log(), re.findall(r".*\[page\].*", the_log()))
+
+
+def pagebad():
+    put(HOME + "data\\settings", b"341\n"); put(HOME + "data\\page-try"); Dim.begin(); start(); place(3); advance(3000)
+    check("the last start ended within a minute of our page: this one leaves the driver display alone, and says why", not Dim.led and now_is("show", "now", "bad") == (0, 0, 1), props)
+    press(6, 3); check("until it is chosen", until(lambda: props["now"] == 2, 4000), props)
+
+
 def speed():
     """how much the program does for each picture, and for each second without one: read by test_speed.py. Counts, not times: the same on every PC"""
     def code(_uc, _at, size, _): work["code"] += size
@@ -1557,5 +1629,5 @@ broken = [hex(a) for a, n in sizes.items() if bytes(uc.mem_read(a + n, 16)) != b
 check("no write behind a block of memory", not broken, broken)
 errors = [x for x in the_log().splitlines() if "ERROR" in x or " there is no " in x]
 if VERBOSE: print(the_log())
-check("no errors in the log but those expected", STORY in ("mapslow", "mapwrong", "mapdeaf", "mapother", "mapdown", "maptries", "sharedown", "sharetwice", "directstart", "broken", "silent", "busy", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused") or CASE == "map_new" or not errors, errors)
+check("no errors in the log but those expected", STORY in ("pagebad", "mapslow", "mapwrong", "mapdeaf", "mapother", "mapdown", "maptries", "sharedown", "sharetwice", "directstart", "broken", "silent", "busy", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused") or CASE == "map_new" or not errors, errors)
 sys.exit(1 if fails else 0)

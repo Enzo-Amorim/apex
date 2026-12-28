@@ -43,6 +43,8 @@ extern volatile int carplay_lent;                      /* 1: the camera, a call 
 extern volatile int carplay_live;                      /* LIVE_YES: there is a picture. Below 0: why it ended; carplay_show(1) tries once more */
 extern volatile int carplay_x, carplay_y, carplay_w, carplay_h;      /* the picture, and where it is in full view. carplay_w 0: there is none */
 
+extern volatile unsigned carplay_came, carplay_drawn, carplay_delay;       /* over the last five seconds: pictures that came and were drawn in one, and ms from the one to the other on average. 0: not known yet */
+
 /* ---- CarPlay ---- */
 void carplay_start(void);
 void carplay_resize(void);                             /* the large size from the next connection on. carplay_start does it too, unless the last start ended badly */
@@ -83,6 +85,16 @@ extern volatile int dim_state, dim_rate, dim_chip;
 extern volatile int carplay_route;                     /* who guides a route: 0 nobody, 1 the iPhone, 2 the car's own navigation. Only one can: the one that starts ends the other's */
 void dim_map(int rate);                                /* pictures a second, 30 or 60; 0: off. Remembered for the next starts */
 void dim_way(int chip);                                /* what decodes it. 0: the processor, so that the video chip is the middle screen's alone; 1: the video chip. Remembered too */
+
+/* ---- what the driver display shows in the place of the car's own map: nothing of ours, the iPhone's map, a page that the app paints, or that page
+ * over the iPhone's map. The page needs neither an iPhone nor CarPlay. ---- */
+enum { SHOW_CAR, SHOW_PHONE, SHOW_PAGE, SHOW_BOTH };
+void dim_source(int show);                             /* SHOW_PHONE until it is called. Where there is no map of the iPhone's, SHOW_BOTH is the page alone */
+extern volatile int dim_shown;                         /* SHOW_...: what is on it at this moment; -1: it cannot be drawn on */
+extern volatile int dim_bad;                           /* 1: the last start of the app ended within the first minute of such a page */
+/* 640 x 480 dots of red, green, blue, alpha, the colours multiplied by it; serial changes when the picture has. Called on a thread of the core's own, at
+ * most ten times a second, and only while the page is to be shown. What it gives stays as it is until the next call. 0: nothing yet */
+extern const unsigned char *(*volatile dim_paint)(unsigned ticks, unsigned *serial);
 
 /* ---- touches ---- */
 void carplay_press(void);                              /* a finger has come down on the picture in full view; where, the core finds out itself */

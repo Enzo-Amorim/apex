@@ -508,6 +508,7 @@ void video_drawn(void)
   if (a > age_drawn.most) age_drawn.most = a;
   if (age_drawn.n < 200) return;
   LOG("[delay] a picture is decoded %u ms after it came (at most %u), and drawn after %u ms (at most %u); %u were left out for newer ones", age.n ? age.decoded / age.n : 0, age.most, age_drawn.drawn / age_drawn.n, age_drawn.most, skipped);
+  carplay_delay = age_drawn.drawn / age_drawn.n;
   memset(&age, 0, sizeof age); memset(&age_drawn, 0, sizeof age_drawn); skipped = 0;
 }
 u32 video_waited(void) { lock_in(&lk); u32 a = showing >= 0 ? GetTickCount() - pic_ready[showing] : 0; lock_out(&lk); return a; }

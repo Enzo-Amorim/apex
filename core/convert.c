@@ -29,3 +29,35 @@ void row_colours(u32 *to, const u8 *y, const u8 *uv, int n)      /* one u and v 
     vst4q_u8((u8 *)to, out);
   }
 }
+
+/* The app's own page, red green blue alpha -> as the display wants it. 1: something in this row is new. first, end: where alpha is not 0, in steps of
+ * sixteen; all: it is 255 everywhere. n: a multiple of 16. New in Apex, 28 Dec 2026, as is row_over. */
+static int any(uint8x16_t v) { uint32x2_t a = vreinterpret_u32_u8(vorr_u8(vget_low_u8(v), vget_high_u8(v))); return (vget_lane_u32(a, 0) | vget_lane_u32(a, 1)) != 0; }
+int row_swapped(u32 *to, const u8 *from, int n, int *first, int *end, int *all)
+{
+  uint8x16_t differs = vdupq_n_u8(0), least = vdupq_n_u8(255);
+  *first = n; *end = 0;
+  for (int i = 0; i < n; i += 16, from += 64) {
+    uint8x16x4_t p = vld4q_u8(from), was = vld4q_u8((const u8 *)(to + i)), is;
+    is.val[0] = p.val[2]; is.val[1] = p.val[1]; is.val[2] = p.val[0]; is.val[3] = p.val[3];
+    differs = vorrq_u8(differs, vorrq_u8(vorrq_u8(veorq_u8(is.val[0], was.val[0]), veorq_u8(is.val[1], was.val[1])), vorrq_u8(veorq_u8(is.val[2], was.val[2]), veorq_u8(is.val[3], was.val[3]))));
+    least = vminq_u8(least, p.val[3]);
+    if (any(p.val[3])) { if (*first == n) *first = i; *end = i + 16; }
+    vst4q_u8((u8 *)(to + i), is);
+  }
+  *all = !any(vmvnq_u8(least));
+  return any(differs);
+}
+void row_over(u32 *row, const u32 *over, int n)        /* over's colours have its alpha in them already */
+{
+  for (; n >= 16; n -= 16, row += 16, over += 16) {
+    uint8x16x4_t o = vld4q_u8((const u8 *)over), r = vld4q_u8((const u8 *)row);
+    const uint8x16_t rest = vmvnq_u8(o.val[3]);
+    for (int k = 0; k < 3; k++) {
+      const uint16x8_t a = vmull_u8(vget_low_u8(r.val[k]), vget_low_u8(rest)), b = vmull_u8(vget_high_u8(r.val[k]), vget_high_u8(rest));
+      r.val[k] = vqaddq_u8(o.val[k], vcombine_u8(vraddhn_u16(a, vrshrq_n_u16(a, 8)), vraddhn_u16(b, vrshrq_n_u16(b, 8))));
+    }
+    r.val[3] = vdupq_n_u8(255);
+    vst4q_u8((u8 *)row, r);
+  }
+}

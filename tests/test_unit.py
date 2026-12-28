@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
            "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "cut", "page", "pageover", "pageslow", "pagebad", "crash", "forced", "firstpaint", "badtwice", "leftover", "paintover", "slidebutton", "atonce", "laps", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "sametime", "twice", "twice_word", "lateend", "queuelock", "firstask", "firstask60", "lentslow", "zeroqueue",
-           "motion", "motionwords", "motionpage", "motionend", "motionkilled", "motioncrash", "motionhung", "motionerror", "motionrefused", "motionmissing", "motionfell", "motionleft", "motionthere", "motionstuck", "motionfile", "motionlate", "motionnone", "motionguard"]
+           "motion", "motionwords", "motionpage", "motionover", "motionend", "motionkilled", "motioncrash", "motionhung", "motionerror", "motionrefused", "motionmissing", "motionfell", "motionleft", "motionthere", "motionstuck", "motionfile", "motionlate", "motionnone", "motionguard"]
 if len(sys.argv) < 2 or sys.argv[1] not in STORIES + ["speed"]:              # speed: for test_speed.py
     with ThreadPoolExecutor(min(len(STORIES), os.cpu_count() or 1)) as pool:       # each story is a program of its own
         done = list(pool.map(lambda s: subprocess.run([sys.executable, __file__, s] + sys.argv[1:], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT), STORIES))
@@ -2012,10 +2012,19 @@ def motionpage():
     place(2); advance(2000); check("the app leaves the screen, the page stays, and so does the helper", len(alive()) == 1); end_it(); undone("the app is closed", 0, 16)
 
 
+def motionover():
+    """our numbers over the iPhone's map, though the page chosen has no G on it"""
+    at = inside("dash_quickly", "dash"); uc.hook_add(UC_HOOK_CODE, lambda *_: quick.append(arg(0)), begin=at, end=at)
+    map_on(30); advance(1200); live(); press(7, 3); Nav.begin(DRIVE); check("the iPhone's map alone: no helper", until(lambda: props["now"] == 1, 4000) and not helpers(), props)
+    press(6, 4); check("our numbers over it", until(lambda: props["now"] == 3, 3000), props); arrives(); check("with one helper", len(alive()) == 1)
+    press(6, 2); undone("the map alone again", 900, 16); check("nothing else has changed", props["now"] == 1, props)
+    press(6, 4); n = len(quick); check("and once more", until(lambda: len(quick) > n + 5, 4000)); Dim.alive = False; Car.unplug(); press(7, 3); undone("the iPhone is gone: the page chosen, which has no G", 3500, 16)
+
+
 def motionend():
     motion_on(); arrives(); advance(2000); end_it()
     check("the app has ended, and was not held up", "exit 0" in the_log() and APP.code == 0, the_log()[-300:])
-    undone("closed in good order", 0); check("no file is left", not os.path.exists(real(GUARD))); check("the log says so", "told to end with the app" in motion_log()[-1], motion_log())
+    undone("closed in good order", 0); check("it was told to, and did not have to find out", helpers()[0].code == 16, helpers()[0].code); check("no file is left", not os.path.exists(real(GUARD))); check("the log says so", "told to end with the app" in motion_log()[-1], motion_log())
 
 
 def kill(code=1): timers.clear(); APP.end(code)
@@ -2092,7 +2101,7 @@ def motionleft():
     """an earlier app hangs somewhere and still gives signs, so its helper is there when the app starts anew"""
     old = []
     def early_one(): Nav.begin(DRIVE); old.extend(alone(1500)); check("an earlier one runs", old[0].code is None and len(Nav.askers) == 1)
-    motion_on(before=early_one); then = now; arrives(); check("it was told to end, and did", old[0].code == 16, old[0].code)
+    motion_on(before=early_one); until(lambda: len(Nav.asked) == 2, 4000); arrives(); check("it was told to end, and did", old[0].code == 16, old[0].code)
     check("the new one asked only after that: never were there two", [(who, n) for _, who, n in Nav.asked] == [(p.number, 1) for p in helpers()] and len(helpers()) == 2, Nav.asked)
     check("what the old one had read is not given to the page", all(q[0] >= int(Nav.asked[1][0]) for q in quick), (quick[:2], Nav.asked)); old[1].end(0); end_it(); undone("closed", 0, 16)
 

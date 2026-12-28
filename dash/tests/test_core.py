@@ -541,7 +541,7 @@ ORANGE, DARK = (0xff, 0x8a, 0x1f), 100                       # DARK: a point non
 
 
 class Canvas(C.Structure):
-    _fields_ = [("px", C.c_void_p)] + [(n, C.c_int) for n in ("w", "h", "x0", "y0", "x1", "y1")]
+    _fields_ = [("px", C.c_void_p)] + [(n, C.c_int) for n in ("w", "h", "x0", "y0", "x1", "y1", "left", "cut", "px0", "py0", "px1", "py1")]
 
 
 class Paint:
@@ -1161,7 +1161,83 @@ def quick():
         check("asked every %s the track page gives %.0f pictures a second, not more than %d" % (name, n, most), 12 <= n <= most + .5, n)
 
 
+# ---------------------------------------------------------------- only what changed is painted
+def drive(pair, scripts, page, demo, step=66, miles=False):
+    """the same drive for the painter and for the one that paints every picture from nothing; script(d, ms) before each
+    picture says what the car says; one of them for each of the two, as it may keep its own count. Gives: how many pictures differed, and how many were new"""
+    ds = [D.Dash(miles, lib) for lib in pair]
+    made = [scripts() for _ in ds]
+    out = []
+    for d in ds:
+        d.beat(); d.command(D.CMD_DEMO, demo); d.command(D.CMD_PAGE, page); d.gps = "asked"
+    differ, new, last, first = 0, 0, 0, None
+    for k in range(10 ** 9):
+        got = []
+        for d, script in zip(ds, made):
+            d.ticks += step
+            if not script(d, k * step): got = None; break
+            got.append(d.frame())
+        if got is None: break
+        if got[0][1] != last: new += 1; last = got[0][1]
+        if got[0] != got[1]:
+            differ += 1
+            if first is None: first = k * step
+    return differ, new, first
+
+
+def anything(seed):
+    """a car that says all sorts of things: values come and go, the shift strip, a door, a sprint, a gear, other pages"""
+    r, now = random.Random(seed), {}
+
+    def script(d, ms):
+        if ms > 60000: return False
+        if ms % 660 == 0:
+            now.clear()
+            if r.random() < .85: now.update(side=r.choice((0, .02, -.3, .5, .85, -1.4)) * r.random(), ahead=r.choice((0, .3, -.9, 1.3)) * r.random())
+            if r.random() < .8: now.update(speed=r.choice((0, 0, 3, 12, 30)))
+            if r.random() < .6: now.update(rpm=r.choice((0, 900, 3000, 5890, 5950, 6900)))
+            if r.random() < .5: now.update(gear=r.choice((0, 1, 4, 8)))
+            if r.random() < .15: now.update(doors=r.choice((2, 16, 32)))
+        if ms % 9900 == 4620: d.command(D.CMD_PAGE, r.choice((D.PAGE_COMPASS, D.PAGE_RANGE, D.PAGE_TRACK, D.PAGE_SPORT)))
+        if ms % 9900 == 5280: d.command(D.CMD_PAGE, D.PAGE_SPORT)
+        said = dict(now)
+        if "side" in said: said["side"] += .004 * (ms // 66 % 7)             # the dot wanders a little between the news
+        d.news(**said)
+        return True
+    return script
+
+
+def sprint(d, ms):
+    d.news(speed=max(0.0, (ms - 4000) / 1000 * 6.0) if ms < 14000 else 0.0, **({"side": .2, "ahead": .4} if ms > 2000 else {}))
+    return ms < 30000
+
+
+def parts():
+    print("-- only what changed is painted")
+    pair = ("libdash.so", "libdash-whole.so")
+    for name, page, miles, step in (("the grip page", D.PAGE_SPORT, False, 66), ("in miles, every 33 ms", D.PAGE_SPORT, True, 33), ("the show, all three pages", D.PAGE_SHOW, False, 66)):
+        differ, new, first = drive(pair, lambda: lambda d, ms: ms < 2 * 44000 + 1000, page, 1, step, miles)
+        check("the whole made-up drive twice, %s: all %d new pictures are those of painting everything, to the bit" % (name, new), differ == 0 and new > 400, (differ, new, first))
+    for seed in range(4):
+        differ, new, first = drive(pair, lambda: anything(seed), D.PAGE_SPORT, 0)
+        check("a car that says all sorts of things (%d): %d new pictures, the same" % (seed, new), differ == 0 and new > 100, (differ, new, first))
+    differ, new, first = drive(pair, lambda: sprint, D.PAGE_SPORT, 0)
+    check("standing, a launch, the clock and after it: %d new pictures, the same" % new, differ == 0 and new > 50, (differ, new, first))
+    # it does paint only a part: a point that nothing changed stays as it was found, even one that is wrong
+    d = D.Dash()
+    d.beat(); d.command(D.CMD_PAGE, D.PAGE_SPORT)
+    d.news(side=.3, ahead=.1, speed=10, gear=3)
+    for _ in range(60): d.ticks += 100; d.frame()
+    px_of = lambda: d.c.dash_frame(d.ticks & 0xFFFFFFFF, None).contents
+    mark = [(20 * W + 20) * 4, (240 * W + 20) * 4]
+    for at in mark: px_of()[at] = 77
+    serial = d.frame()[1]
+    d.news(side=-.3, ahead=.1, speed=10, gear=3); d.ticks += 100
+    data, after = d.frame()
+    check("a dot that has moved: the page is new, and its far corners were left alone", after > serial and all(data[at] == 77 for at in mark), (serial, after, [data[at] for at in mark]))
+
+
 if __name__ == "__main__":
-    for part in [p for p in (pictures, sport, motion, quick, track, pages) if len(sys.argv) < 2 or p.__name__ in sys.argv[1:]]: part()
+    for part in [p for p in (pictures, sport, motion, quick, track, pages, parts) if len(sys.argv) < 2 or p.__name__ in sys.argv[1:]]: part()
     print("\n%d checks hold" % GOOD if not BAD else "\n%d of %d checks FAIL" % (BAD, GOOD + BAD))
     sys.exit(1 if BAD else 0)

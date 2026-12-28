@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LAP, TRACK, DASH, QUICK, SPORT = "lap.c", "track.c", "dash.c", "quick.c", "sport.c"
-PARTS = {LAP: "track", TRACK: "pages", DASH: "track pages quick", QUICK: "quick", "quick.h": "quick", SPORT: "sport quick", "look.h": "pages sport"}
+PARTS = {LAP: "track", TRACK: "pages", DASH: "track pages quick", QUICK: "quick", "quick.h": "quick", SPORT: "sport quick parts", "look.h": "pages sport", "canvas.c": "parts"}
 
 BREAKS = [
     # ---- the line and the crossing
@@ -147,6 +147,18 @@ BREAKS = [
     (SPORT, "s.known && since(ticks, s.sprint_from) < 1500", "0", "a start is forgotten until the speed is there"),
     (TRACK, "v->has & CAR_QUICK ? v->grip : hyp(v->side, v->ahead)", "hyp(v->side, v->ahead)", "the G of the track page is not held"),
     (TRACK, "now / (v->has & CAR_QUICK ? 50 : 100)", "now / 100", "the track page is no quicker than before"),
+    # ---- painting only what changed
+    (SPORT, "if (o.cell[i] != on->cell[i]) place(", "if (o.cell[i] != on->cell[i] && i > 40) place(", "only-what-changed: some cells are not painted again"),
+    (SPORT, "if (o.bar[i] != on->bar[i]) place_bar(&p, i);", "", "only-what-changed: the light bars are not painted again"),
+    (SPORT, "if (on->dot) place_dot(&p, on->x, on->y, o.geared);", "", "only-what-changed: where the dot was stays painted"),
+    (SPORT, "GY + 62 - (float)SPORT_GEAR.ascent - 4", "GY - 30", "only-what-changed: the box of the gear is too low"),
+    (SPORT, "if (differs(o.best, on->best)) place(", "if (0) place(", "only-what-changed: the best corner keeps its old number"),
+    (SPORT, "if (differs(o.time, on->time)) place(", "if (0) place(", "only-what-changed: the clock of the sprint stands still"),
+    (SPORT, "if (o.shift) place(", "if (0) place(", "only-what-changed: the shift strip does not run"),
+    (SPORT, "if (doors || on->doors) place(", "if (doors) place(", "only-what-changed: a shut door's warning stays"),
+    (SPORT, "| (u32)o.bottom << 4", "", "only-what-changed: the words of the old bottom line stay"),
+    (SPORT, "whole_page = anew || on->px != c->px || on->mode != mode;", "whole_page = on->px != c->px || on->mode != mode;", "only-what-changed: another page's picture is not painted over"),
+    ("canvas.c", "if (from < c->left) from = c->left;", "if (from < s.x0) from = s.x0;", "only-what-changed: a piece of a shape begins its sums at its own edge"),
 ]
 
 

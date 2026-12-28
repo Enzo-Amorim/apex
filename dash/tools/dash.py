@@ -48,8 +48,8 @@ class Laps(ctypes.Structure):
 
 
 class Dash:
-    def __init__(self, miles=False):
-        self.c = ctypes.CDLL(os.path.join(HERE, "build", "libdash.so"))
+    def __init__(self, miles=False, lib="libdash.so"):
+        self.c = ctypes.CDLL(os.path.join(HERE, "build", lib))
         self.c.dash_frame.restype = ctypes.POINTER(ctypes.c_ubyte * (W * H * 4))
         self.c.dash_frame.argtypes = [ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32)]
         self.c.dash_state_json.restype = ctypes.c_char_p

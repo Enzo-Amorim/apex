@@ -13,6 +13,8 @@ typedef struct {
   u8 *px;                    /* w * h * 4 bytes: red, green, blue, alpha; the colours already multiplied by alpha */
   int w, h;
   int x0, y0, x1, y1;        /* only here may be painted: cv_clip. cv_clear does not ask */
+  int left;                  /* where the clip that was asked for begins, the piece not counted */
+  int cut, px0, py0, px1, py1;      /* cv_piece: while cut, nothing outside this is painted, whatever cv_clip is told */
 } canvas;
 
 typedef struct { u16 code; u8 w, h; i8 left, top; u8 advance; u32 at; } cv_glyph;
@@ -34,6 +36,9 @@ void cv_triangle(canvas *c, float ax, float ay, float bx, float by, float cx, fl
 void cv_poly(canvas *c, const float *xy, int corners, u32 colour);
 void cv_poly_line(canvas *c, const float *xy, int corners, float width, u32 colour);
 void cv_clip(canvas *c, int x, int y, int w, int h);       /* cv_clip(c, 0, 0, c->w, c->h): everywhere again */
+/* For painting a part of a page again: what is painted inside the piece is, to the bit, what a painting of everything gives there.
+ * w 0: no piece any more. Either way the clip is everywhere again. */
+void cv_piece(canvas *c, int x, int y, int w, int h);
 /* y is the baseline. Digits all take the width of the widest, so that a number does not jump as it changes. Returns the width. */
 int cv_text(canvas *c, const cv_font *f, float x, float y, int align, u32 colour, const char *utf8);
 int cv_text_width(const cv_font *f, const char *utf8);

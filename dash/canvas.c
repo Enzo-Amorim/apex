@@ -73,6 +73,18 @@ void cv_clip(canvas *c, int x, int y, int w, int h)
 {
   c->x0 = x < 0 ? 0 : x; c->y0 = y < 0 ? 0 : y;
   c->x1 = x + w > c->w ? c->w : x + w; c->y1 = y + h > c->h ? c->h : y + h;
+  c->left = c->x0;
+  if (!c->cut) return;
+  if (c->x0 < c->px0) c->x0 = c->px0;
+  if (c->y0 < c->py0) c->y0 = c->py0;
+  if (c->x1 > c->px1) c->x1 = c->px1;
+  if (c->y1 > c->py1) c->y1 = c->py1;
+}
+
+void cv_piece(canvas *c, int x, int y, int w, int h)
+{
+  c->cut = w > 0; c->px0 = x; c->py0 = y; c->px1 = x + w; c->py1 = y + h;
+  cv_clip(c, 0, 0, c->w, c->h);
 }
 
 void cv_clear(canvas *c, u32 colour)
@@ -165,7 +177,7 @@ static void poly(canvas *c, const float *xy, int n, float band, u32 colour)
 {
   span s;
   float a[8], b[8], k[8], r[8], x0 = xy[0], y0 = xy[1], x1 = x0, y1 = y0, area = 0;
-  int i, px, py, m = 0;
+  int i, px, py, m = 0, from, skip;
   if (n < 3 || n > 8) return;
   for (i = 0; i < n; i++) {
     const float *p = xy + i * 2, *q = xy + (i + 1) % n * 2;
@@ -184,8 +196,11 @@ static void poly(canvas *c, const float *xy, int n, float band, u32 colour)
     a[m] = -dy / len; b[m] = dx / len; k[m] = -(a[m] * p[0] + b[m] * p[1]);
     m++;
   }
+  from = (int)(x0 - 1);                              /* where a row begins without a piece (cv_piece): the sums go on from there, so that a piece has the same points to the bit */
+  if (from < c->left) from = c->left;
   for (py = s.y0; py < s.y1; py++) {
-    for (i = 0; i < m; i++) r[i] = a[i] * ((float)s.x0 + 0.5f) + b[i] * ((float)py + 0.5f) + k[i];
+    for (i = 0; i < m; i++) r[i] = a[i] * ((float)from + 0.5f) + b[i] * ((float)py + 0.5f) + k[i];
+    for (skip = from; skip < s.x0; skip++) for (i = 0; i < m; i++) r[i] += a[i];
     for (px = s.x0; px < s.x1; px++) {
       float d = r[0];
       r[0] += a[0];

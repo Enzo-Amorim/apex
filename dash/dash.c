@@ -350,9 +350,9 @@ static void sport_frame(u32 ticks)
   sign = sport_sign(page, ticks);
   g.dirty = 0;
   if (sign == g.sign && !g.anew) return;
+  sport_paint(&g.cv, page, ticks, g.anew);
   g.anew = 0;
   g.sign = sign;
-  sport_paint(&g.cv, page, ticks);
   g.serial++;
 }
 

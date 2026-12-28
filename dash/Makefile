@@ -11,7 +11,11 @@ WARN  := -std=c11 -Wall -Wextra -Wconversion -Wno-sign-conversion -Werror
 PY    ?= python3
 FONTS ?= ../../refs/fonts
 
-pc: build/libdash.so
+pc: build/libdash.so build/libdash-whole.so
+# the same, painting every picture from nothing: what painting only what changed is compared with
+build/libdash-whole.so: $(SRC) $(HEAD) pc/shim.c
+	@mkdir -p build
+	$(CC) $(WARN) $(PC_EXTRA) -DSPORT_WHOLE -O2 -g -fPIC -shared -fsanitize=undefined -fno-sanitize-recover=undefined -o $@ $(SRC) pc/shim.c
 build/libdash.so: $(SRC) $(HEAD) pc/shim.c
 	@mkdir -p build
 	$(CC) $(WARN) $(PC_EXTRA) -O2 -g -fPIC -shared -fsanitize=undefined -fno-sanitize-recover=undefined -o $@ $(SRC) pc/shim.c

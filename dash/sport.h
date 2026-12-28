@@ -37,7 +37,7 @@ void sport_other_speed(void);                              /* from here on the s
 u32 sport_sprint_ms(void);                                 /* the last sprint from standing still to 100 km/h (60 mph), 0: none. About right: the car tells its speed twice a second, or ten times (quick.h) */
 u32 sport_sign(int page, u32 ticks);                       /* the same number as long as the page would look the same */
 void sport_begin(u32 ticks);                               /* the opening plays from here */
-void sport_paint(canvas *c, int page, u32 ticks);
+void sport_paint(canvas *c, int page, u32 ticks, int anew);   /* anew: what is in c is not the last painting of this page: all of it again */
 
 /* demo.c: a made-up lap of 44 seconds - a launch, a corner each way, hard braking, a door - the same at the same time */
 enum { DEMO_LAP_MS = 44000 };

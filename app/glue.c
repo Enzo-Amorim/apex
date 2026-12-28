@@ -3,6 +3,8 @@
  * painter's (core/page.c calls paint() below), which alone touches the dashboard's own code in dash/. They share a few numbers under a lock that
  * neither keeps for longer than it takes to copy them.
  *
+ * The engine speed is read by engine.c out of the unit's own memory, reading only; enginemem.c maps it.
+ *
  * The app writes five files in its own data folder besides the log: `settings` (what was chosen), `line` (the start line for the lap timer; it is a
  * position, so it is in no log), car.on (there only while the first of the car's numbers are being asked for), motion.on (the same for the helper: motion.c), and
  * the marks of the core. */
@@ -12,6 +14,8 @@
 #include "gps.h"
 #include "car.h"
 #include "motion.h"
+#include "engine.h"
+#include "enginemem.h"
 #include "glue.h"
 
 int glue_show = SHOW_CHOSEN_CAR, glue_page = 0, glue_button = 1;
@@ -175,6 +179,41 @@ static void numbers(void)
   if (car.guarded && ++car.guarded > 15) { DeleteFileW(car_path); car.guarded = 0; }                  /* fifteen seconds went well */
 }
 
+/* ---- the engine speed (engine.c): mapped and read on the painter's thread, and only while the page that shows it is on the driver display.
+ * The window's thread gives it back when that page goes, as the painter may then not run any more. ---- */
+static engine motor;
+static struct { int cs[8]; } motor_lock;
+static volatile int motor_wanted, motor_over;
+#define MOTOR EnterCriticalSection(&motor_lock)
+#define MOTOR_DONE LeaveCriticalSection(&motor_lock)
+static void motor_say(void *ctx, const char *line) { (void)ctx; LOG("%s", line); }
+static void motor_want(int on, const char *why)          /* the window's thread; never waits for a painting */
+{
+  motor_wanted = on;
+  if (on) return;
+  MOTOR;
+  engine_stop(&motor, why);
+  MOTOR_DONE;
+}
+/* The painter's, once a picture. What the car told (said) goes to the pages as before, with the rpm beside it. anew: said is new */
+static void motor_look(u32 ticks, const dash_car *said, int anew)
+{
+  static dash_car told;
+  dash_car now = *said, shown;
+  engine_values v;
+  v.has = 0;
+  MOTOR;
+  if (motor_wanted && !motor_over) {
+    dash_shown(&shown);                                   /* the speed that Apex knows from elsewhere, for engine.c's sums */
+    engine_look(&motor, ticks, shown.has & CAR_SPEED && !shown.demo ? shown.speed : -1, &v);
+  }
+  MOTOR_DONE;
+  if (v.has & ENGINE_RPM) { now.has |= CAR_RPM; now.rpm = v.rpm; }
+  if (!anew && !((now.has ^ told.has) & CAR_RPM) && now.rpm == told.rpm) return;
+  told = now;
+  dash_news(&now);
+}
+
 /* ---- the painter's thread ---- */
 static void line_changed(void)
 {
@@ -198,7 +237,8 @@ static const unsigned char *paint(unsigned ticks, unsigned *serial)
     p.page_new = 1;
   }
   if (p.miles_new) dash_command(DASH_CMD_MILES, p.miles);
-  if (p.news_new) dash_news(&p.news);
+  static dash_car said;                                   /* what the car told last */
+  if (p.news_new) said = p.news;
   if (p.page_new) dash_command(DASH_CMD_PAGE, p.page);
   if (p.speed_n != speed_n) { speed_n = p.speed_n; dash_motion(p.ticks, p.speed, p.course); }
   motion_read();
@@ -211,6 +251,7 @@ static const unsigned char *paint(unsigned ticks, unsigned *serial)
   }
   if (p.line) { dash_command(DASH_CMD_LINE, 0); line_changed(); }
   if (p.clear) dash_command(DASH_CMD_LAPS_CLEAR, 0);
+  motor_look(ticks, &said, p.news_new);
   glue_line = dash_line_state();
   glue_laps = dash_laps();
   return dash_frame(ticks, serial);
@@ -218,6 +259,7 @@ static const unsigned char *paint(unsigned ticks, unsigned *serial)
 
 /* ---- what is on the driver display ---- */
 static int quick;                                       /* the page has G on it: the helper is wanted */
+static int revs;                                        /* the page shows the engine speed */
 static void choose(void)
 {
   static const int PAGE[5] = { DASH_PAGE_SPORT, DASH_PAGE_TRACK, DASH_PAGE_RANGE, DASH_PAGE_TRIP, DASH_PAGE_COMPASS };
@@ -229,6 +271,7 @@ static void choose(void)
     case SHOW_CHOSEN_PAGE: to = SHOW_PAGE; break;
     case SHOW_CHOSEN_BOTH: to = map ? SHOW_BOTH : SHOW_PAGE; if (map) on = DASH_PAGE_OVER; break;
   }
+  revs = to == SHOW_PAGE && on == DASH_PAGE_SPORT;
   quick = to >= SHOW_PAGE && (on == DASH_PAGE_SPORT || on == DASH_PAGE_TRACK || on == DASH_PAGE_OVER);
   if (on != page) { page = on; IN; pass.page = on; pass.page_new = 1; OUT; }
   if (to != source) { source = to; dim_source(to); LOG("[glue] behind the wheel: %s", to == SHOW_CAR ? "the car's own" : to == SHOW_PHONE ? "the iPhone's map" : to == SHOW_PAGE ? "our page" : "our numbers over the iPhone's map"); }
@@ -242,7 +285,12 @@ static int no_save(const char *t, u32 n) { (void)t; (void)n; return 1; }
 void glue_start(const wchar_t *data)
 {
   static const dash_env painter = { no_log, no_load, no_save };
+  static engine_env env;
   InitializeCriticalSection(&between);
+  InitializeCriticalSection(&motor_lock);
+  engine_memory(&env);
+  env.log = motor_say;
+  engine_init(&motor, &env);
   wsprintfW(settings_path, L"%ssettings", data);
   wsprintfW(line_path, L"%sline", data);
   wsprintfW(car_path, L"%scar.on", data);
@@ -260,7 +308,12 @@ void glue_start(const wchar_t *data)
   dim_paint = paint;
   choose();
 }
-void glue_beat(void) { position(); numbers(); choose(); motion_beat(quick && dim_shown >= SHOW_PAGE); }
+static void motor_beat(void)
+{
+  if (carplay_lent) motor_want(0, "the camera or a call has the screen");
+  else motor_want(revs && dim_shown == SHOW_PAGE, "no page shows it");
+}
+void glue_beat(void) { position(); numbers(); choose(); motor_beat(); motion_beat(quick && dim_shown >= SHOW_PAGE); }
 void glue_command(int what, int value)
 {
   switch (what) {
@@ -276,6 +329,8 @@ void glue_command(int what, int value)
 }
 void glue_end(void)
 {
+  motor_over = 1;                                         /* the painter maps nothing from here on */
+  motor_want(0, "the app ends");
   motion_end();
   if (pos.running) gps_stop();
   car_off();

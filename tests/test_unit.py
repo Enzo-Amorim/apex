@@ -18,7 +18,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
            "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "cut", "page", "pageover", "pageslow", "pagebad", "crash", "forced", "firstpaint", "badtwice", "leftover", "paintover", "slidebutton", "atonce", "laps", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "sametime", "twice", "twice_word", "lateend", "queuelock", "firstask", "firstask60", "lentslow", "zeroqueue",
-           "motion", "motionwords", "motionpage", "motionover", "motionend", "motionkilled", "motioncrash", "motionhung", "motionerror", "motionrefused", "motionmissing", "motionfell", "motionleft", "motionthere", "motionstuck", "motionfile", "motionlate", "motionnone", "motionguard"]
+           "motion", "motionwords", "motionpage", "motionover", "motionend", "motionkilled", "motioncrash", "motionhung", "motionerror", "motionrefused", "motionmissing", "motionfell", "motionleft", "motionthere", "motionstuck", "motionfile", "motionlate", "motionnone", "motionguard",
+           "engine", "enginewords", "enginecode", "enginerefused", "enginecopy", "enginetorn", "enginebetween", "enginestill", "enginepages", "enginecamera", "enginekeeps"]
 if len(sys.argv) < 2 or sys.argv[1] not in STORIES + ["speed"]:              # speed: for test_speed.py
     with ThreadPoolExecutor(min(len(STORIES), os.cpu_count() or 1)) as pool:       # each story is a program of its own
         done = list(pool.map(lambda s: subprocess.run([sys.executable, __file__, s] + sys.argv[1:], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT), STORIES))
@@ -455,8 +456,10 @@ def on_call(_uc, at, _size, _):
     elif n == "OpenProcess": assert arg(2) == Car.ID; r = 0 if STORY == "closed" else handle("DiPO.exe"); last_error = 5
     elif n == "ReadProcessMemory":
         a, size = arg(1), arg(3)
-        assert files[arg(0)] == "DiPO.exe"
-        if Car.lives and Dim.LIB <= a and a + size <= Dim.END: uc.mem_write(arg(2), bytes(uc.mem_read(a, size))); w32(arg(4), size); r = 1
+        if arg(0) == 0x42: r = Core.copy(a, arg(2), size, arg(4))               # our own process: the noise control core's page
+        elif files[arg(0)] != "DiPO.exe": raise AssertionError("it reads from %s" % files[arg(0)])
+        if arg(0) == 0x42: pass
+        elif Car.lives and Dim.LIB <= a and a + size <= Dim.END: uc.mem_write(arg(2), bytes(uc.mem_read(a, size))); w32(arg(4), size); r = 1
         elif Car.lives and Car.LOW <= a and a + size <= Car.HIGH: uc.mem_write(arg(2), bytes(Car.mem[a:a + size])); w32(arg(4), size); r = 1
     elif n == "WriteProcessMemory":
         a, size = arg(1), arg(3); assert files[arg(0)] == "DiPO.exe"
@@ -938,6 +941,7 @@ class Dim:
         r, Dim.room_at = Dim.room_at, Dim.room_at + (arg(2) + 0xFFFF & ~0xFFFF); assert Dim.room_at <= Dim.END; return r
     def kernel():
         what, w = arg(1), arg(2)
+        if Core.mine(what, w, arg(3)): return Core.kernel(what, w, arg(3), arg(4))
         if what == 1:
             at, n = u32(w), u32(w + 4); assert at == 0xE6150000 or at == Dim.DU or 0x80000000 <= at and at + n <= 0x81000000 or Share.AT <= at and at + n <= Share.AT + Share.SIZE or Dim.PIECE <= at and at + n <= Dim.PIECE + 0x1000000, "%x is not the display's" % at
             w32(arg(4), at)
@@ -951,6 +955,169 @@ class Dim:
         return 0
     CALLS = {"accept": accept, "select": select, "recv": recv, "closesocket": closesocket, "ioctlsocket": lambda: 0, "VirtualAllocEx": allocate, "FlushInstructionCache": lambda: 1, "LoadKernelLibrary": lambda: handle("memory"),
              "KernelLibIoControl": kernel, "NGFX_CreatePixmapSurface": piece, "NGFX_DeletePixmapSurface": piece_end, "?GetCurrent3DRenderAddress@NSurface@@QAAKXZ": lambda: Dim.PIECE if arg(0) == 0x7B000000 else Share.AT + (arg(0) - 0x7B000010) * Share.STEP}
+
+
+class Core:
+    """the noise control core's memory, as far as app/engine.c looks at it: three pages, mapped by PhysicalMemory.dll and read through ReadProcessMemory on our own
+    process. What is mapped has an address where there is no memory here, so that following it would end the program. The code of the second gate is
+    17 made-up bytes with the same hash, as the real ones are not ours to keep"""
+    WORDS, CODE, VALUES = 0xE8080000, 0xE809C000, 0xE80AF000
+    mem = {WORDS: bytearray(4096), CODE: bytearray(4096), VALUES: bytearray(4096)}
+    mem[WORDS][0xB20:0xB28] = struct.pack("<II", 0xE63A0000, 0x2000)
+    mem[CODE][0x132:0x132 + 17] = bytes.fromhex("6d6164652075702030303030314b0a8dc3")
+    asked, reads, gives, held, refuse, fail, token = [], [], [], {}, set(), set(), 0x7D000000
+    rpm, lives, torn, other, copies, at = 850, True, False, False, 0, 0        # lives: the counter goes on; other: another message is there; at: the address last asked for
+
+    def mine(what, w, size):
+        if what == 1: return 0xE8000000 <= u32(w) < 0xE9000000
+        return u32(w) in Core.held or size == 4
+
+    def kernel(what, w, size, out):
+        assert what in (1, 2), "the driver is asked for code %d" % what
+        if what == 2:
+            assert size == 4 and u32(w) in Core.held, "given back what was not mapped: %x" % u32(w)
+            Core.gives.append(Core.held.pop(u32(w))); return 1
+        at, n = u32(w), u32(w + 4)
+        assert size == 8 and at in Core.mem and n == 0x1000, "it maps %x, %d bytes" % (at, n)
+        Core.asked.append(at)
+        if at in Core.refuse: w32(out, 0); return 0
+        assert at not in Core.held.values(), "mapped twice"
+        Core.token += 0x10000; Core.held[Core.token] = at; w32(out, Core.token); return 1
+
+    def copy(a, to, size, got):
+        page = a & ~0xFFFF
+        assert page in Core.held, "it reads %x, which is not mapped" % a
+        at, off = Core.held[page], a - page
+        assert (at, off, size) in ((Core.WORDS, 0xB20, 8), (Core.CODE, 0x132, 17), (Core.VALUES, 0x380, 0x28)), "it reads %d bytes at %x of %x" % (size, off, at)
+        Core.reads.append((at, off, size))
+        if at in Core.fail: return 0
+        if at == Core.VALUES: Core.message()
+        uc.mem_write(to, bytes(Core.mem[at][off:off + size])); w32(got, size); return 1
+
+    def message():
+        Core.copies += 1
+        m = bytearray(36); m[0:3] = b"\x30\x00\x0f"
+        m[4] = (int(now / 10) if Core.lives else 3) % 15
+        struct.pack_into("<H", m, 5, int(Core.rpm * 2)); struct.pack_into("<HH", m, 0x0C, 0x4000, 2047); struct.pack_into("<H", m, 7, 1024)
+        m[0x14:0x19] = b"\1" * 5; m[0x19:0x1E] = b"\2" * 5
+        if Core.torn and Core.copies % 2: m[9] = 1
+        length = 1 if Core.other else 0x23
+        Core.mem[Core.VALUES][0x380:0x3A8] = struct.pack("<I", length) + bytes(m)
+
+    def well(): return set(Core.asked) <= set(Core.mem) and not Core.held
+
+
+news = []                                                                    # each call of dash_news: when, the bits, rpm, range
+
+
+def engine_on(page_=0, before=lambda: None):
+    at = inside("dash_news", "dash")
+    uc.hook_add(UC_HOOK_CODE, lambda *_: news.append((now, u32(arg(0)), struct.unpack("<f", uc.mem_read(arg(0) + 20, 4))[0], struct.unpack("<f", uc.mem_read(arg(0) + 28, 4))[0])), begin=at, end=at)
+    Dim.begin(); before(); start(); place(3); advance(300)
+    check("no page of ours is there: the core's memory is not asked for", not Core.asked, Core.asked)
+    press(7, page_); press(6, 3); check("our page is behind the wheel", until(lambda: props["now"] == 2, 4000), props)
+
+
+RPM = 4
+told_rpm = lambda: news[-1][2] if news and news[-1][1] & RPM else None
+engine_lines = lambda: re.findall(r"\[engine\].*", the_log())
+
+
+def engine():
+    engine_on()
+    check("the engine speed reaches the page", until(lambda: told_rpm() == 850, 4000), (news[-3:], engine_lines()))
+    check("both gates were looked at and given back, then the values", Core.asked == [Core.WORDS, Core.CODE, Core.VALUES] and Core.gives == [Core.WORDS, Core.CODE], (Core.asked, Core.gives))
+    Core.rpm = 3210; check("it follows", until(lambda: told_rpm() == 3210, 600), news[-3:])
+    Core.rpm = 0; check("an engine that is off: 0, and known", until(lambda: told_rpm() == 0, 600), news[-3:])
+    n = len(Core.reads); advance(2000); check("one look for each picture: two copies, ten to twenty times a second", 2 * 15 <= len(Core.reads) - n <= 2 * 60, len(Core.reads) - n)
+    press(6, 0); advance(500)
+    check("the car's own again: given back once, and said", Core.gives == [Core.WORDS, Core.CODE, Core.VALUES] and not Core.held and engine_lines()[-1].startswith("[engine] off"), (Core.gives, engine_lines()))
+    check("two lines in all, and none for a look", len(engine_lines()) == 2, engine_lines())
+
+
+def refuses(spoil, what, lines):
+    spoil(); engine_on(); advance(3000)
+    check(what + ": no rpm", not any(h & RPM for _, h, _, _ in news), news[-3:])
+    press(6, 0); advance(500); press(6, 3); advance(3000)
+    check(what + ": one line, and never asked for again in this run", len(engine_lines()) == lines and Core.asked.count(Core.VALUES) == 0 and len(Core.asked) <= 2 and not Core.held, (engine_lines(), Core.asked))
+    check(what + ": our page is there all the same", props["now"] == 2, props)
+
+
+def enginewords(): refuses(lambda: Core.mem[Core.WORDS].__setitem__(0xB24, 1), "another build (words)", 1)
+def enginecode(): refuses(lambda: Core.mem[Core.CODE].__setitem__(0x132 + 5, 0x99), "another build (code)", 1)
+
+
+def enginerefused():
+    Core.refuse.add(Core.VALUES); engine_on(); advance(3000)
+    check("the values' page refused: no rpm, asked once", not any(h & RPM for _, h, _, _ in news) and Core.asked.count(Core.VALUES) == 1 and len(engine_lines()) == 1, (Core.asked, engine_lines()))
+    Core.refuse.clear(); press(6, 0); advance(500); press(6, 3)
+    check("asked again when the page is shown anew", until(lambda: told_rpm() == 850, 4000) and Core.asked.count(Core.VALUES) == 2, (Core.asked, engine_lines()))
+
+
+def enginecopy():
+    engine_on(); check("there", until(lambda: told_rpm() == 850, 4000), engine_lines())
+    Core.fail.add(Core.VALUES); advance(2000)
+    check("a copy refused: given back once, no rpm, not tried again", told_rpm() is None and Core.gives.count(Core.VALUES) == 1 and Core.asked.count(Core.VALUES) == 1 and not Core.held, (Core.gives, Core.asked, news[-2:]))
+    Core.fail.clear(); n = len(Core.reads); advance(2000); check("nothing more is read while the page stays", len(Core.reads) == n, len(Core.reads) - n)
+    press(6, 0); advance(500); press(6, 3); check("until the page is shown anew", until(lambda: told_rpm() == 850, 4000), engine_lines())
+    press(6, 0); advance(500); check("given back once for each showing", Core.gives.count(Core.VALUES) == 2 and not Core.held, Core.gives)
+
+
+def enginetorn():
+    engine_on(); check("there", until(lambda: told_rpm() == 850, 4000), engine_lines())
+    Core.torn, Core.rpm = True, 4000; advance(1500)
+    check("copies that differ are never believed: unknown after half a second, never 4000", told_rpm() is None and not any(r == 4000 for _, h, r, _ in news if h & RPM), news[-3:])
+    Core.torn = False; check("whole ones again: known", until(lambda: told_rpm() == 4000, 600), news[-3:])
+
+
+def enginebetween():
+    engine_on(); check("there", until(lambda: told_rpm() == 850, 4000), engine_lines())
+    n = len(news)
+    for k in range(20):
+        Core.other = True; advance(70); Core.other = False; advance(140)
+    check("another message in between: the last good value stays", all(h & RPM and r == 850 for _, h, r, _ in news[n:]), news[n:][-3:])
+    Core.other = True; advance(1500); check("only another one for long: unknown", told_rpm() is None, news[-3:])
+
+
+def enginestill():
+    engine_on(); check("there", until(lambda: told_rpm() == 850, 4000), engine_lines())
+    Core.lives = False; then = now; check("the counter stands: unknown", until(lambda: told_rpm() is None, 1500), news[-3:])
+    check("within half a second or so, and not before", 450 <= now - then <= 800, now - then)
+    advance(2000); check("and it stays unknown, never a frozen number", told_rpm() is None and not any(h & RPM for t, h, _, _ in news if t > then + 900), news[-3:])
+    Core.lives = True; check("it lives again: known again", until(lambda: told_rpm() == 850, 600), news[-3:])
+
+
+def enginepages():
+    engine_on(); check("there", until(lambda: told_rpm() == 850, 4000), engine_lines())
+    for name, what, value in (("Track", 7, 1), ("Range", 7, 2), ("Trip", 7, 3), ("Compass", 7, 4), ("the car's own", 6, 0)):
+        press(what, value); advance(900)
+        check(name + " shows no rpm: the page is given back", not Core.held and (what == 6 or told_rpm() is None), (Core.held, news[-2:]))        # the car's own: nothing of ours is painted
+        given, n = Core.gives.count(Core.VALUES), len(news); press(7, 0); press(6, 3)
+        check(name + ", and back: mapped once more", until(lambda: Core.held and len(news) > n and told_rpm() == 850, 4000) and len(Core.held) == 1 and Core.gives.count(Core.VALUES) == given, (Core.held, Core.gives, news[-3:]))
+        check(name + ", and back: no old number before the new one is read", what != 6 or [bool(h & RPM) for _, h, _, _ in news[n:]] == [False, True], news[n:])
+    place(2); advance(1500); check("the app leaves the screen, the page stays: so does the mapping", len(Core.held) == 1 and told_rpm() == 850, Core.held)
+    check("each showing mapped once", Core.asked.count(Core.VALUES) == 6 and Core.gives.count(Core.VALUES) == 5, (Core.asked, Core.gives))
+    end_it(); advance(500)
+    check("the app is closed: given back, exactly once for each showing", Core.well() and Core.gives.count(Core.VALUES) == 6, (Core.held, Core.gives))
+
+
+def enginecamera():
+    at = inside("dash_news", "dash")
+    uc.hook_add(UC_HOOK_CODE, lambda *_: news.append((now, u32(arg(0)), struct.unpack("<f", uc.mem_read(arg(0) + 20, 4))[0], 0)), begin=at, end=at)
+    Dim.begin(); connected(); live(); press(7, 0); press(6, 3); check("there", until(lambda: told_rpm() == 850, 6000), (props, engine_lines()))
+    Car.menu(0); check("the camera has the screen: the page is given back", until(lambda: props["lent"] == 1 and not Core.held, 2000), (props, Core.held))
+    advance(2000); check("and no rpm, and nothing is mapped all the while", not Core.held and told_rpm() is None, news[-2:])
+    Car.menu(6); advance(5000); check("the screen is ours again: mapped once more", until(lambda: told_rpm() == 850, 4000) and len(Core.held) == 1, (props, Core.held))
+    end_it(); advance(500); check("closed: all given back", Core.well() and Core.gives.count(Core.VALUES) == 2, Core.gives)
+
+
+def enginekeeps():
+    """the other values that dash_news brings are not lost, and the sums are written down once"""
+    Unit.on = True; Unit.car = True; Nav.says = DRIVE; Nav.begin(DRIVE)
+    engine_on(); check("range and rpm, both", until(lambda: news and news[-1][1] & 16 and news[-1][1] & RPM and news[-1][3] == 300 and news[-1][2] == 850, 5000), (news[-3:], engine_lines()))
+    advance(4000); check("and the range stays through many pictures", all(h & 16 and km == 300 for _, h, _, km in news if h & RPM), [x for x in news if not x[1] & 16 and x[1] & RPM][:3])
+    press(6, 0); advance(500)
+    check("when it stops, one line with the fit of the shaft against the speed", len(engine_lines()) == 2 and re.search(r"off \(.*\): \d+ looks; shaft over 3 m/s: n=[1-9]\d+, shaft = ", engine_lines()[-1]) and "torque_a 0..0 at 850 rpm" in engine_lines()[-1], engine_lines())
 
 
 class Nav:
@@ -1889,10 +2056,12 @@ def atonce():
 
 class Unit:
     """the unit's own library for apps, QtVictoriaIF.dll: the car's position, its speed and its direction, twice a second each"""
-    on, heard = False, {}
+    on, heard, car = False, {}, False                                     # car: the record with the range is there too
 
     def asked(n):
         if not Unit.on: return 0
+        if Unit.car and n.startswith("?GetInstance@QVICIFCarSignal"): return SCRATCH + 192
+        if Unit.car and n.startswith("?GetInfo@QVICIFCarSignal"): uc.mem_write(arg(1), bytes(0x14) + struct.pack("<i", 0) + bytes(12) + struct.pack("<i", 300)); return arg(1)
         if n.startswith(("?GetInstance@QVICIFLocation", "?GetInstance@QVICIFCarStat")): return SCRATCH + 192
         if n.startswith(("?SetOnEventCallback@QVICIFLocation", "?AddEventCallback@QVICIFCarStat")): Unit.heard[n[1:4]] = arg(1); return 1
         return 1 if n.startswith(("?RequestGNSSData", "?SetOff", "?DeleteEvent")) else 0

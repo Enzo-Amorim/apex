@@ -3,8 +3,14 @@
 CarPlay in full size on the centre screen of a Volvo Sensus head unit (IHU 3.2), and what you choose behind the wheel: the
 iPhone's own map, a sport page, a lap timer for track days, or the map with numbers over it.
 
-**Version 0.1.1-beta. It has not run in a car yet.** Everything below was seen on a computer only: the real ARM program in an
-emulator, against stand-ins for the unit's own programs, its decoder, its display chip and an iPhone.
+**Version 0.1.2-beta. It has not run in a car yet.** 0.1.1-beta has: the iPhone's map came with little lag, and the pages of
+numbers were far too slow, which is what this version is about. Everything said below about 0.1.2 was seen on a computer only:
+the real ARM program in an emulator, against stand-ins for the unit's own programs, its decoder, its display chip and an iPhone.
+
+The *Sport* page also shows the **engine speed**, in its light bars and, high up, as a shift sign. Apex reads it out of the unit's
+own memory, where one of its processors keeps the latest message about it: reading only, nothing is sent and nothing is written.
+That this works was seen on one car, with a separate test app; it has not been seen in Apex in a car. It works only on a unit with
+the same software build as that one, which Apex checks first; on any other there is no engine speed and the rest is as before.
 
 ## What it does
 
@@ -48,6 +54,10 @@ with CarPlay Full, which stands on the same CarPlay Core. Restart the unit to us
 
 If our page ends badly within its first minute, the next start leaves the driver display alone and says so.
 
+While the *Sport* page is behind the wheel, one page of the memory of the unit's noise control processor is mapped into Apex and
+read from, through a driver that the unit has for its own video. It is given back when the page goes, when the camera or a call takes
+the screen, and when the app ends.
+
 While a page with G on it is behind the wheel, a second small program runs, `apexmotion.exe`. It asks the unit's navigation how the car turns, pulls
 and how fast it is; nothing is asked of the car itself. It ends with the page or the app, also if the app crashes. If the app ends in the
 first half minute of it, the next start does without it.
@@ -70,7 +80,9 @@ It stands on [CarPlay Core](https://github.com/nis057489/Sensus-CarPlay-Core), w
 
 ## Not proven
 
-- Anything in a car, how smooth it is above all.
+- Anything of 0.1.2 in a car, how smooth it is above all.
+- The engine speed in Apex in a car. Beside the engine speed, Apex keeps a few sums to learn what other numbers of the same message
+  mean, and writes them in one line of its log when the page goes. None of those numbers is shown.
 - `apexmotion.exe` as well: that the navigation sends it anything, how often, and which sign a right turn has. If something ended this one program by force, the
   navigation could stall until the unit restarts; nothing is known to do that.
 - After a crash the car's own map comes back at once, and after a forced end at the next start of Apex. The second one needs

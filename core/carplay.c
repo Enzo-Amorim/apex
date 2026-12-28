@@ -816,7 +816,7 @@ static DWORD worker(void *unused)
       LOG("[car] the menu now says %u, it said %u", is.status, said);
       tries = 0; changed = now;
       if (is_lent()) lend(); else turn_to(WAITING);
-    } else if (phase == WAITING && is_lent()) lend();      /* the camera once more, before the phone was asked: "CarPlay" at its end would end this app just the same */
+    } else if (phase == WAITING && is_lent() && is.status != SAID_CARPLAY) lend();      /* the camera once more, before the phone was asked: "CarPlay" at its end would end this app just the same */
     else if (phase == LENT && looked == now) {
       lent_look(now);
       if (phase != LENT) { tries = 0; changed = now; }

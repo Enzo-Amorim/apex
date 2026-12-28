@@ -3,13 +3,15 @@
  * painter's (core/page.c calls paint() below), which alone touches the dashboard's own code in dash/. They share a few numbers under a lock that
  * neither keeps for longer than it takes to copy them.
  *
- * The app writes four files in its own data folder besides the log: `settings` (what was chosen), `line` (the start line for the lap timer; it is a
- * position, so it is in no log), car.on (there only while the first of the car's numbers are being asked for), and the marks of the core. */
+ * The app writes five files in its own data folder besides the log: `settings` (what was chosen), `line` (the start line for the lap timer; it is a
+ * position, so it is in no log), car.on (there only while the first of the car's numbers are being asked for), motion.on (the same for the helper: motion.c), and
+ * the marks of the core. */
 #include "carplay_core.h"
 #include "dash.h"
 #include "lap.h"
 #include "gps.h"
 #include "car.h"
+#include "motion.h"
 #include "glue.h"
 
 int glue_show = SHOW_CHOSEN_CAR, glue_page = 0, glue_button = 1;
@@ -199,6 +201,7 @@ static const unsigned char *paint(unsigned ticks, unsigned *serial)
   if (p.news_new) dash_news(&p.news);
   if (p.page_new) dash_command(DASH_CMD_PAGE, p.page);
   if (p.speed_n != speed_n) { speed_n = p.speed_n; dash_motion(p.ticks, p.speed, p.course); }
+  motion_read();
   static u32 fix_n;
   if (ticks - beat_at >= 500 || p.fix_n != fix_n || p.line) {
     beat_at = ticks; fix_n = p.fix_n;
@@ -214,6 +217,7 @@ static const unsigned char *paint(unsigned ticks, unsigned *serial)
 }
 
 /* ---- what is on the driver display ---- */
+static int quick;                                       /* the page has G on it: the helper is wanted */
 static void choose(void)
 {
   static const int PAGE[5] = { DASH_PAGE_SPORT, DASH_PAGE_TRACK, DASH_PAGE_RANGE, DASH_PAGE_TRIP, DASH_PAGE_COMPASS };
@@ -225,6 +229,7 @@ static void choose(void)
     case SHOW_CHOSEN_PAGE: to = SHOW_PAGE; break;
     case SHOW_CHOSEN_BOTH: to = map ? SHOW_BOTH : SHOW_PAGE; if (map) on = DASH_PAGE_OVER; break;
   }
+  quick = to >= SHOW_PAGE && (on == DASH_PAGE_SPORT || on == DASH_PAGE_TRACK || on == DASH_PAGE_OVER);
   if (on != page) { page = on; IN; pass.page = on; pass.page_new = 1; OUT; }
   if (to != source) { source = to; dim_source(to); LOG("[glue] behind the wheel: %s", to == SHOW_CAR ? "the car's own" : to == SHOW_PHONE ? "the iPhone's map" : to == SHOW_PAGE ? "our page" : "our numbers over the iPhone's map"); }
 }
@@ -242,6 +247,7 @@ void glue_start(const wchar_t *data)
   wsprintfW(line_path, L"%sline", data);
   wsprintfW(car_path, L"%scar.on", data);
   remembered();
+  motion_start(data);
   if (is_there(car_path)) {
     LOG("[car] the app ended while it asked for the car's numbers: not asked in this start");
     car.off = 1;
@@ -254,7 +260,7 @@ void glue_start(const wchar_t *data)
   dim_paint = paint;
   choose();
 }
-void glue_beat(void) { position(); numbers(); choose(); }
+void glue_beat(void) { position(); numbers(); choose(); motion_beat(quick && dim_shown >= SHOW_PAGE); }
 void glue_command(int what, int value)
 {
   switch (what) {
@@ -270,6 +276,7 @@ void glue_command(int what, int value)
 }
 void glue_end(void)
 {
+  motion_end();
   if (pos.running) gps_stop();
   car_off();
 }

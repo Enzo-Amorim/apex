@@ -48,6 +48,10 @@ with CarPlay Full, which stands on the same CarPlay Core. Restart the unit to us
 
 If our page ends badly within its first minute, the next start leaves the driver display alone and says so.
 
+While a page with G on it is behind the wheel, a second small program runs, `apexmotion.exe`. It asks the unit's navigation how the car turns, pulls
+and how fast it is; nothing is asked of the car itself. It ends with the page or the app, also if the app crashes. If the app ends in the
+first half minute of it, the next start does without it.
+
 ## Why another CarPlay app
 
 It stands on [CarPlay Core](https://github.com/nis057489/Sensus-CarPlay-Core), which stands on
@@ -67,6 +71,8 @@ It stands on [CarPlay Core](https://github.com/nis057489/Sensus-CarPlay-Core), w
 ## Not proven
 
 - Anything in a car, how smooth it is above all.
+- `apexmotion.exe` as well: that the navigation sends it anything, how often, and which sign a right turn has. If something ended this one program by force, the
+  navigation could stall until the unit restarts; nothing is known to do that.
 - After a crash the car's own map comes back at once, and after a forced end at the next start of Apex. The second one needs
   the unit to have kept a note in memory, which only a car can show. Restarting the unit brings the map back in any case.
 - The reversing camera comes before CarPlay in every order that was tried in the emulator, but one: when the car's CarPlay program takes more
@@ -78,12 +84,12 @@ It stands on [CarPlay Core](https://github.com/nis057489/Sensus-CarPlay-Core), w
 ## Build and test
 
     make -j6 pkg                       # clang, lld, python3: build/pkg, the folder as it sits on the unit
-    python3 tests/test_unit.py         # the ARM program in an emulator (unicorn), about two minutes
+    python3 tests/test_unit.py         # the ARM programs in an emulator (unicorn), about three minutes
     python3 tests/test_page.py         # the page on the centre screen (PySide6, or PySide2)
     make -C dash test                  # the pages behind the wheel
     python3 tools/release.py           # the package and an index entry in build/release; it puts nothing online
 
 ## Licence
 
-GPL 2, as CarPlay Core and Lysview are. The parts that are ours alone, `app/` and `dash/`, are also under the MIT licence.
+GPL 2, as CarPlay Core and Lysview are. The parts that are ours alone, `app/`, `dash/` and `motion/`, are also under the MIT licence.
 [NOTICE.txt](NOTICE.txt) names everyone whose work is in here. Not affiliated with Volvo or Apple.

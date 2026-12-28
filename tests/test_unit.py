@@ -17,7 +17,8 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
-           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "cut", "page", "pageover", "pageslow", "pagebad", "crash", "forced", "firstpaint", "badtwice", "leftover", "paintover", "slidebutton", "atonce", "laps", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "sametime", "twice", "twice_word", "lateend", "queuelock", "firstask", "firstask60", "lentslow", "zeroqueue"]
+           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "cut", "page", "pageover", "pageslow", "pagebad", "crash", "forced", "firstpaint", "badtwice", "leftover", "paintover", "slidebutton", "atonce", "laps", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "sametime", "twice", "twice_word", "lateend", "queuelock", "firstask", "firstask60", "lentslow", "zeroqueue",
+           "motion", "motionwords", "motionpage", "motionend", "motionkilled", "motioncrash", "motionhung", "motionerror", "motionrefused", "motionmissing", "motionfell", "motionleft", "motionthere", "motionstuck", "motionfile", "motionlate", "motionnone", "motionguard"]
 if len(sys.argv) < 2 or sys.argv[1] not in STORIES + ["speed"]:              # speed: for test_speed.py
     with ThreadPoolExecutor(min(len(STORIES), os.cpu_count() or 1)) as pool:       # each story is a program of its own
         done = list(pool.map(lambda s: subprocess.run([sys.executable, __file__, s] + sys.argv[1:], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT), STORIES))
@@ -93,14 +94,6 @@ def alloc(n):
 
 
 # ---- the program ----
-exe = open(os.path.join(PKG, EXE), "rb").read()
-pe = struct.unpack_from("<I", exe, 0x3C)[0]
-opt = pe + 24
-entry, base = struct.unpack_from("<I", exe, opt + 16)[0], struct.unpack_from("<I", exe, opt + 28)[0]
-uc.mem_map(base, (struct.unpack_from("<I", exe, opt + 56)[0] + 0xFFF) & ~0xFFF)
-for i in range(struct.unpack_from("<H", exe, pe + 6)[0]):
-    vs, va, rs, ro = struct.unpack_from("<4I", exe, opt + struct.unpack_from("<H", exe, pe + 20)[0] + 40 * i + 8)
-    uc.mem_write(base + va, exe[ro:ro + min(rs, vs)])
 names, by_name = [], {}
 
 
@@ -112,22 +105,76 @@ def stub(name):
     return by_name[name] | 1
 
 
-o = base + struct.unpack_from("<I", exe, opt + 104)[0]
-while u32(o + 12):
-    ilt, iat, k = base + (u32(o) or u32(o + 16)), base + u32(o + 16), 0
-    while u32(ilt + 4 * k):
-        n = cstr(base + u32(ilt + 4 * k) + 2)
-        w32(iat + 4 * k, alloc(32) if n.startswith("?staticMetaObject") else stub(n))
-        k += 1
-    o += 20
+def load(name, at=None):
+    """puts a program into memory: gives where it is and where it begins. There is one memory for all programs here, so a second one cannot be where it
+    was linked for: it goes to `at`, and the list of addresses that it has with it says what to change"""
+    exe = open(os.path.join(PKG, name), "rb").read()
+    pe = struct.unpack_from("<I", exe, 0x3C)[0]
+    opt = pe + 24
+    entry, was = struct.unpack_from("<I", exe, opt + 16)[0], struct.unpack_from("<I", exe, opt + 28)[0]
+    base = at or was
+    uc.mem_map(base, (struct.unpack_from("<I", exe, opt + 56)[0] + 0xFFF) & ~0xFFF)
+    for i in range(struct.unpack_from("<H", exe, pe + 6)[0]):
+        vs, va, rs, ro = struct.unpack_from("<4I", exe, opt + struct.unpack_from("<H", exe, pe + 20)[0] + 40 * i + 8)
+        uc.mem_write(base + va, exe[ro:ro + min(rs, vs)])
+    a, size = struct.unpack_from("<2I", exe, opt + 96 + 8 * 5); a += base; end = a + size
+    while base != was and a < end:
+        for v in struct.unpack("<%dH" % ((u32(a + 4) - 8) // 2), uc.mem_read(a + 8, u32(a + 4) - 8)):
+            if v >> 12: assert v >> 12 == 3; p = base + u32(a) + (v & 0xFFF); w32(p, u32(p) + base - was)
+        a += u32(a + 4)
+    o = base + struct.unpack_from("<I", exe, opt + 104)[0]
+    while u32(o + 12):
+        ilt, iat, k = base + (u32(o) or u32(o + 16)), base + u32(o + 16), 0
+        while u32(ilt + 4 * k):
+            n = cstr(base + u32(ilt + 4 * k) + 2)
+            w32(iat + 4 * k, alloc(32) if n.startswith("?staticMetaObject") else stub(n))
+            k += 1
+        o += 20
+    return base, entry
+
+
+base, entry = load(EXE)
 
 # ---- threads: one runs until it waits ----
 now, stop, in_call, ended = 1000.0, None, 0, None
-threads, current, stacks, born, pending = [], None, list(range(32)), [], []      # born: function, argument, handle
+threads, current, stacks, born, pending = [], None, list(range(32)), [], []      # born: function, argument, handle, whose
+
+
+class Process:
+    """a program that runs: its number, its first thread, and its exit code once it has ended. files[handle] is the thing itself"""
+    all = {}
+
+    def __init__(self, name, number):
+        self.name, self.number, self.code, self.main, self.interface, self.catches = name, number, None, None, 0, 0
+        Process.all[number] = self
+
+    def end(self, code):
+        """by itself or by force. Its threads are gone, a mutex of its own is free; a queue that it has not closed stays open"""
+        if self.code is not None: return
+        self.code = code
+        for t in [t for t in threads if t.process is self]: threads.remove(t); stacks.append(t.place)
+        if Once.owner is self: Once.owner, Once.left = None, True
+
+
+class Once: owner, left = None, False                    # the helper's mutex: who has it; the last one ended without letting go
+APP = Process(EXE, 0x103)                                # its place in `running`
+
+
+def launch(name, args, after=40):
+    """starts a program out of the app's folder"""
+    p = Process(name, 0x300 + len(Process.all)); cmd = alloc(256); wput(cmd, args)
+
+    def go():
+        if p.code is not None: return
+        at, entry_ = load(name, 0x10000000 + 0x100000 * p.number)
+        p.main = Thread(at + entry_, (1, 0, cmd), name, p); threads.append(p.main)
+    soon_done.append((now + after, go))
+    return p
 
 
 class Thread:
-    def __init__(self, fn, args, name):
+    def __init__(self, fn, args, name, process=None):
+        self.process = process or APP
         self.name, self.wake, self.on, self.then, self.waits_for, self.handle = name, now, None, None, None, 0
         self.place = stacks.pop(0)
         for r in R: uc.reg_write(r, 0)
@@ -154,6 +201,7 @@ def run(t, result=None):
         t.wake = NEVER
         if t in threads: threads.remove(t)
         stacks.append(t.place); events[t.handle] = True
+        if t is t.process.main: t.process.end(uc.reg_read(R[0]))
         return "ended"
     t.pc, t.ctx = uc.reg_read(UC_ARM_REG_LR), uc.context_save()
     t.waits = stop
@@ -168,6 +216,12 @@ def pause(why, until_, on=None, then=None):
     stop = why
     current.wake, current.on, current.then = until_, on, then
     uc.emu_stop()
+
+
+def halt(code):
+    """the program that runs ends here"""
+    global stop
+    current.process.end(code); stop = "ended"; uc.emu_stop()
 
 
 def call(fn, *args):
@@ -290,7 +344,11 @@ def on_call(_uc, at, _size, _):
     elif n == "memcpy": uc.mem_write(arg(0), bytes(uc.mem_read(arg(1), arg(2)))); on_copy(arg(1), arg(2)); return
     elif n == "Sleep": return pause("Sleep", now + max(1, arg(0)))
     elif n == "CreateEventW": r = handle("event " + (wstr(arg(3)) if arg(3) else "")); events[r] = bool(arg(2))
+    elif n in Nav.CALLS:
+        r = Nav.CALLS[n]()
+        if r is None: return
     elif n == "CreateMutexW": r = handle("mutex " + (wstr(arg(2)) if arg(2) else "")); last_error = 183 if arg(2) and wstr(arg(2)) in owned else 0
+    elif n == "ReleaseMutex" and files[arg(0)] == "mutex ApexMotionOnce": assert Once.owner is current.process; Once.owner = None; r = 1
     elif n == "ReleaseMutex": held.remove(files[arg(0)]); r = 1
     elif n == "EventModify":
         events[arg(0)] = arg(1) == 3; r = 1
@@ -299,6 +357,15 @@ def on_call(_uc, at, _size, _):
         if files[arg(0)] == "event EVHANDLER_EVNAME_7": Car.woken = True
     elif n == "WaitForSingleObject":
         e, ms = arg(0), arg(1)
+        if isinstance(files[e], Process): p = files[e]; return pause("Wait", NEVER if ms == 0xFFFFFFFF else now + ms, lambda: p.code is not None, lambda: 0 if p.code is not None else 258)
+        if files[e] == "mutex ApexMotionOnce":           # kept for as long as the helper runs, asleep too
+            me = current.process
+
+            def mine():
+                if Once.owner: return 258
+                left, Once.owner, Once.left = Once.left, me, False
+                return 0x80 if left else 0
+            return pause("Wait", now + ms, lambda: not Once.owner, mine)
         if files[e] == "mutex UI_FUNCDB_QUEUE_SYNC_FUNCTION_07" and Car.locked:
             def ours(): held.append(files[e]); return 0
             return pause("Wait", now + ms, lambda: not Car.locked, lambda: 258 if Car.locked else ours())
@@ -360,10 +427,22 @@ def on_call(_uc, at, _size, _):
             out += wstr(arg(k)) if f[j] == "s" else ("%" + f[i + 1:j + 1]) % arg(k); k += 1; i = j + 1
         wput(arg(0), out); r = len(out)
     # programs and libraries
-    elif n == "CreateThread": r = handle("thread"); events[r] = False; born.append((arg(2), arg(3), r)); arg(5) and w32(arg(5), 0x500)
-    elif n in ("CeSetThreadPriority", "AddVectoredExceptionHandler"): r = 1
+    elif n == "CreateThread": r = handle("thread"); events[r] = False; born.append((arg(2), arg(3), r, current.process)); arg(5) and w32(arg(5), 0x500)
+    elif n == "CeSetThreadPriority": r = 1
+    elif n == "AddVectoredExceptionHandler": current.process.catches = arg(1); r = 1
+    elif n == "CreateProcessW":
+        image = wstr(arg(0)); assert not in_call, "the window's thread starts a program, and waits for the disk"
+        assert image == HOME + "app\\apexmotion.exe" and os.path.exists(real(image)) and not any(arg(i) for i in range(2, 9)), image
+        if Nav.fails == "start": last_error = 2; uc.reg_write(R[0], 0); return
+        p = launch("apexmotion.exe", wstr(arg(1))); w32(arg(9), handle(p), handle("its first thread"), p.number, 0x600); r = 1
+    elif n == "GetExitCodeProcess": p = files[arg(0)]; w32(arg(1), 259 if p.code is None else p.code); r = 1
+    elif n == "TerminateProcess": assert arg(0) == 0x42, "only itself"; return halt(arg(1))
+    elif n == "?dies": return halt(0xC0000005)             # the failure was not dealt with
+    elif n == "__GetUserKData": assert arg(0) == 12; r = current.process.number
     elif n == "LoadLibraryW": r = handle(wstr(arg(0)))
-    elif n == "GetProcAddressW": r = stub(wstr(arg(1)))
+    elif n == "GetProcAddressW": r = 0 if current.process is not APP and wstr(arg(1)) in Nav.missing else stub(wstr(arg(1)))
+    elif n == "??_FIPI_ExternalInterface@@QAAXXZ" and current.process is not APP: Nav.trouble("construct") or setattr(current.process, "interface", arg(0)); return
+    elif n == "?GetInstance@IPI_ExternalInterface@@KAPAV1@XZ" and current.process is not APP: r = current.process.interface
     elif n == "??_FIPI_ExternalInterface@@QAAXXZ": uc.mem_write(arg(0), b"\1" * 0x600); Car.interface = arg(0)
     elif n == "?GetInstance@IPI_ExternalInterface@@KAPAV1@XZ": r = Car.interface
     elif n == "CreateToolhelp32Snapshot": r = handle([list(enumerate(running)), 0])
@@ -372,6 +451,7 @@ def on_call(_uc, at, _size, _):
         s[1] += 1
         if i < len(have): a = arg(1); assert u32(a) == 564, u32(a); r = 1; w32(a + 8, 0x100 + have[i][0]); wput(a + 36, have[i][1])
     # the unit's CarPlay program
+    elif n == "OpenProcess" and arg(2) in Process.all: p = Process.all[arg(2)]; r = handle(p) if p.code is None else 0
     elif n == "OpenProcess": assert arg(2) == Car.ID; r = 0 if STORY == "closed" else handle("DiPO.exe"); last_error = 5
     elif n == "ReadProcessMemory":
         a, size = arg(1), arg(3)
@@ -873,6 +953,78 @@ class Dim:
              "KernelLibIoControl": kernel, "NGFX_CreatePixmapSurface": piece, "NGFX_DeletePixmapSurface": piece_end, "?GetCurrent3DRenderAddress@NSurface@@QAAKXZ": lambda: Dim.PIECE if arg(0) == 0x7B000000 else Share.AT + (arg(0) - 0x7B000010) * Share.STEP}
 
 
+class Nav:
+    """the unit's navigation, as far as motion/helper.c has to do with it, and the two libraries between them: whoever asks for the car's motion gets a copy of
+    each message in a queue of his own. Once one is full the navigation stands still: that must never be. Here a queue is full after three seconds
+    instead of seven minutes, so that one that is left open is noticed at once."""
+    MEMORY, FULL = SHARED + 0xA0000, 30
+    says, sent, words = None, [], []                         # says(n): what the n-th message has in it, None: nothing is sent; when each was sent, and what; words: raw messages, sent before the others
+    askers, queues, stalls, late, most, asked = [], {}, 0, 0, 0, []      # late: sent into a queue that was closed already; most: that were in a queue at one time; asked: when, who, how many had a queue then
+    missing, refuses, takes, wrong, fails, crash, stuck = (), 0, True, [], "", "", 0      # what goes wrong: names that are not there; the answer to asking, and if it is taken all the same; what the next reads give; what cannot be made; where the helper fails; how long unsubscribing takes
+
+    def begin(says): Nav.says = says; Nav.next()
+    def message(turn, ahead, speed, turns=(0, 0, 1), aheads=(0, 1, 0), what=0x10C7): return struct.pack("<IIH3i3Bx3i3Bxi", what, 0x210, len(Nav.sent) & 0xFFFF, -71, -72, turn, *turns, -73, ahead, -74, *aheads, speed)
+
+    def next():
+        """ten a second"""
+        N = Nav; soon_done.append((now + 100, N.next))
+        if N.words: b = N.words.pop(0)
+        elif N.says: v = N.says(len(N.sent)); b = N.message(*v); N.sent.append((now, v))
+        else: return
+        for who in N.askers:                                 # who has asked twice gets two
+            if who not in N.queues: N.late += 1
+            elif len(N.queues[who]) >= N.FULL: N.stalls += 1
+            else: N.queues[who].append(b); N.most = max(N.most, len(N.queues[who]))
+
+    def trouble(where):
+        """the helper fails in this function: what it has asked to be called then is called, on the same thread"""
+        if Nav.crash != where: return False
+        Nav.crash = ""; t = current; about = alloc(120); w32(about, about + 8, about + 100); w32(about + 8, 0xC0000005, 0, 0, 0x41E445F4, 2, 0, 16)
+        if not t.process.catches: halt(0xC0000005); return True
+        uc.reg_write(UC_ARM_REG_LR, t.process.catches)       # there it goes on, with `about` as its argument
+        pause("failing", now, None, lambda: (t.ctx.reg_write(UC_ARM_REG_LR, stub("?dies")), about)[1]); return True
+
+    def make(): assert not any(uc.mem_read(arg(0), 0x80)); return None if Nav.trouble("make") else arg(0)
+    def create():
+        me = current.process.number; assert (wstr(arg(1)), arg(2), arg(3)) == ("ipi_server_%X" % me, 0x40000, 1), wstr(arg(1)); assert me not in Nav.queues
+        if Nav.trouble("create"): return
+        if Nav.fails == "create": return 0
+        Nav.queues[me] = []; return 1
+    def get():
+        me, to, room, count, ms = current.process.number, arg(1), arg(2), arg(3), arg(4); q = Nav.queues.get(me)
+        if Nav.trouble("get"): return
+        if q is None: return 1
+
+        def end():
+            if Nav.wrong: return Nav.wrong.pop(0)
+            if not q: return 3
+            w32(count, len(q[0]))
+            if len(q[0]) > room: return 4                    # and it stays where it is
+            uc.mem_write(to, q.pop(0)); return 0
+        pause("ReceiveMsg", now + ms, lambda: q or Nav.wrong, end)
+    def destroy():
+        if Nav.trouble("destroy"): return
+        Nav.queues.pop(current.process.number, None); return 1
+    def ask():
+        N, me = Nav, current.process.number; assert current.process.interface, "IPILib without its object: the program would end here"
+        N.asked.append((now, me, len(N.queues)))
+        if N.takes: N.askers.append(me)
+        return None if N.trouble("ask") else N.refuses
+    def leave():
+        """the navigation takes that in when it has the time, and may send until then"""
+        me = current.process.number
+        if Nav.trouble("leave"): return
+        soon_done.append((now + 250, lambda: me in Nav.askers and Nav.askers.remove(me)))
+        if not Nav.stuck: return 0
+        pause("the navigation is busy", now + Nav.stuck, None, lambda: 0)
+    CALLS = {"?GetCurrentProcessID@NProcessManager@@QAAKXZ": lambda: current.process.number, "??0NProcMsgReceiver@@QAA@XZ": make, "?Create@NProcMsgReceiver@@QAAHPB_WKG@Z": create,
+             "?ReceiveMsg@NProcMsgReceiver@@QAA?AW4NPROC_MSG_RESULT@@PAEKPAKK@Z": get, "?Destroy@NProcMsgReceiver@@QAAHXZ": destroy,
+             "?SubscribeVehicleDataInformation@IPI_Navi@@SA?AW4IPI_RESULT@@XZ": ask, "?UnsubscribeVehicleDataInformation@IPI_Navi@@SA?AW4IPI_RESULT@@XZ": leave}
+
+    def well(): return not Nav.askers and not Nav.queues and not Nav.stalls and not Nav.late, "asked for %s, queues %s, stood still %d times, sent into a closed one %d times" % (Nav.askers, Nav.queues, Nav.stalls, Nav.late)
+
+
+Car.shared["ApexMotion1"] = Nav.MEMORY
 Dim.CALLS = {k: getattr(v, "__func__", v) for k, v in Dim.CALLS.items()}
 uc.hook_add(UC_HOOK_CODE, on_call, begin=STUBS, end=STUBS + 0xEFFF)
 
@@ -921,7 +1073,9 @@ def advance(ms):
         Car.round()
         for x in sorted((x for x in soon_done if x[0] <= now), key=lambda x: x[0]): soon_done.remove(x); x[1]()
         while pending: fn, a = pending.pop(0); threads.append(Thread(fn, a, "callback"))
-        while born: fn, a, h = born.pop(0); threads.append(Thread(fn, (a,), "thread at %x" % fn)); threads[-1].handle = h
+        while born:
+            fn, a, h, whose = born.pop(0)
+            if whose.code is None: threads.append(Thread(fn, (a,), "thread at %x" % fn, whose)); threads[-1].handle = h
         ran = False
         for t in list(threads):
             if t in threads and (t.wake <= now or (t.on and t.on())):
@@ -970,7 +1124,7 @@ def start(before=lambda: None):
     layout = (8, 320, 748, 576, 8, 499, 3)
     cmd = alloc(256); wput(cmd, '0x00000004 %s "" "" 0:3:1:0:0x0a:2' % APP_ID)
     Car.begin(); before()
-    gui = Thread(base + entry, (1, 0, cmd), "first thread")
+    gui = APP.main = Thread(base + entry, (1, 0, cmd), "first thread")
     check(EXE + " starts", run(gui) == "exec")
     advance(3500)
 
@@ -1784,6 +1938,204 @@ def pagebad():
     press(6, 3); check("until it is chosen", until(lambda: props["now"] == 2, 4000), props)
 
 
+# ---- the helper for the car's motion: apexmotion.exe, app/motion.c, and what happens to the navigation ----
+quick = []                                               # each call of dash_quickly: ticks, speed, turn, ahead, has
+helpers = lambda: [p for n, p in sorted(Process.all.items()) if p.name == "apexmotion.exe"]
+alive = lambda: [p for p in helpers() if p.code is None]
+motion_log = lambda: re.findall(r"\[motion\].*", the_log())
+GUARD = HOME + "data\\motion.on"
+memory = lambda i: u32(Nav.MEMORY + 4 * i)               # run, beat, state, detail, where, came, others, written
+DRIVE = lambda n: (1000 * (n % 50) - 20000 + 1, 300 - 7 * (n % 90), 13890 + 10 * n)
+
+
+def motion_on(says=DRIVE, page_=0, before=lambda: None):
+    """the app is on the screen, and a page with G on it is behind the wheel"""
+    at = inside("dash_quickly", "dash"); uc.hook_add(UC_HOOK_CODE, lambda *_: quick.append(struct.unpack("<I3fi", uc.mem_read(arg(0), 20))), begin=at, end=at)
+    Dim.begin(); before(); early_ = len(helpers()); start(); place(3); advance(300); check("no page of ours is there: no helper", len(helpers()) == early_)
+    Nav.begin(says); press(7, page_); press(6, 3); check("the page is behind the wheel", until(lambda: props["now"] == 2, 4000), props)
+
+
+def arrives(n=3, ms=4000): check("the car's motion comes", until(lambda: len(quick) >= n, ms), (len(quick), motion_log()))
+
+
+def undone(what, ms, code=None, unread=False):
+    """from now on: the helper ends within ms, and the navigation is rid of it. unread: its queue could not be read any more, so it was closed at once, and
+    what the navigation still sends finds it closed: that costs it nothing"""
+    then = now; there = alive(); done = until(lambda: not alive(), ms + 50); took = now - then; advance(400); Nav.late = 0 if unread and Nav.late <= 3 else Nav.late; ok, how = Nav.well()
+    check("%s: the helper has ended within %d ms" % (what, ms), done and (code is None or [p.code for p in there] == [code] * len(there)), (took, [p.code for p in there], motion_log()[-3:]))
+    check("and has given all back: nobody asks any more, no queue is open, and the navigation never stood still", ok, how)
+    check("the queue was read all the while", Nav.most <= 3, Nav.most)
+
+
+def in_order(got, sent):
+    """each message of `sent` has come, once and in its turn, as it was sent and soon after"""
+    want = [(v[2] / 1000, v[0] / 1000, v[1] / 9810) for _, v in sent]
+    return len(got) == len(want) and all(max(abs(a - b) for a, b in zip(q[1:4], w)) < 1e-3 and q[4] == 7 and 0 <= q[0] - int(t) < 50 for q, w, (t, _) in zip(got, want, sent))
+
+
+def motion():
+    motion_on(); arrives(); n = next(i for i, (t, _) in enumerate(Nav.sent) if 0 <= quick[0][0] - int(t) < 50); check("from the first one after it was asked for", 0 <= Nav.sent[n][0] - Nav.asked[0][0] <= 100, (Nav.sent[n], Nav.asked))
+    check("a file says that the helper is new", os.path.exists(real(GUARD)))
+    then, k = now, len(quick); advance(12000); m = len(quick)
+    check("ten a second, each one and in its turn", 118 <= m - k <= 122 and in_order(quick, Nav.sent[n:n + m]), (m - k, quick[:3], Nav.sent[n:n + 3]))
+    check("and the last one is there too", len(Nav.sent) - n - m <= 1, (len(Nav.sent), n, m))
+    check("asked for once, by one helper", len(Nav.asked) == len(helpers()) == 1 and Nav.askers == [helpers()[0].number], (Nav.asked, Nav.askers))
+    log = "\n".join(motion_log()); check("the log: started, the first message, and how they come", re.search(r"started: \w+, in \d+ ms", log) and re.search(r"the first message, \d+ ms after the start: turn -?\d+, ahead -?\d+, speed \d+, flags 14", log)
+          and re.search(r"\b(9\d|10\d) in 10\d\d\d ms, 0 lost; from one to the next (9\d|100) to 10\d ms, 100 on average; the most: turn 29001/1000 degree a second, ahead -32\d mm/s2, speed 1[45]\d+ mm/s; turn was there in (9\d|10\d), ahead in (9\d|10\d), flags 14", log), log)
+    until(lambda: now - then > 31000, 40000); check("it has run for half a minute: it is not new any more", not os.path.exists(real(GUARD)))
+    press(6, 0); undone("the car's own display is chosen", 900, 16); n = len(quick); advance(3000); check("nothing comes any more, and there is no helper", len(quick) == n and not alive() and len(helpers()) == 1)
+    check("the log says why", "ended after" in motion_log()[-1] and "it was told to" in motion_log()[-1], motion_log()[-1])
+
+
+def motionwords():
+    """what the messages say, and what is made of it"""
+    M = Nav.message; motion_on(None); until(lambda: Nav.askers, 4000)
+    Nav.words = [M(0, 0, 0), M(5, 0, 0), M(0, 0, 0, turns=(0, 0, 0)), M(-90000, -9810, -2000), M(1, 2, 3, what=0x10C8), M(1, 2, 3) + b"\0", M(1, 2, 3)[:20], M(7000, 4905, 27780, aheads=(0, 0, 0)), M(7000, 4905, 27780, aheads=(1, 0, 1), turns=(1, 1, 0)), M(1000, 981, 10)]
+    advance(2500); got = [(q[4], round(q[1], 3), round(q[2], 3), round(q[3], 3)) for q in quick]
+    T, S, A = 1, 2, 4
+    check("a speed of 0 counts only where the car does not turn at all; without its flag nothing counts; other messages are left out", got == [
+        (T | S | A, 0, 0, 0), (T | A, 0, .005, 0), (A, 0, 0, 0), (T | S | A, -2, -90, -1), (T | S, 27.78, 7, 0), (S, 27.78, 0, 0), (T | S | A, .01, 1, .1)], got)
+    check("those are counted", memory(6) == 3 and memory(5) == 7, (memory(5), memory(6))); press(6, 0); undone("and then", 900, 16)
+
+
+def motionpage():
+    """pages with G on them and others, one after the other"""
+    motion_on(); arrives()
+    for name, what, value in (("Trip", 7, 3), ("Range", 7, 2), ("Compass", 7, 4)):
+        press(what, value); undone(name, 900, 16); check(name + ": in good order, so nothing is left for the next start", not os.path.exists(real(GUARD))); advance(1000); check("our page is still there, without a helper", props["now"] == 2 and not alive())
+        for page_ in (1, 0): press(7, page_); n = len(quick); check("back on a page with G: it comes again", until(lambda: len(quick) > n + 5, 4000) and len(alive()) == 1, motion_log()[-4:])
+    n = len(helpers()); check("from one page with G to another it stays", n == 4, n)
+    for wait in (0, 40, 60, 120, 200, 300, 500, 700, 900):          # there and back, faster than it can start or end
+        press(7, 3); advance(wait); press(7, 0); advance(wait)
+    n = len(quick); check("to and fro: at the end it is there", until(lambda: len(quick) > n + 5, 4000) and len(alive()) == 1, motion_log()[-4:])
+    check("and never were there two that asked", max(q for _, _, q in Nav.asked) == 1, Nav.asked)
+    place(2); advance(2000); check("the app leaves the screen, the page stays, and so does the helper", len(alive()) == 1); end_it(); undone("the app is closed", 0, 16)
+
+
+def motionend():
+    motion_on(); arrives(); advance(2000); end_it()
+    check("the app has ended, and was not held up", "exit 0" in the_log() and APP.code == 0, the_log()[-300:])
+    undone("closed in good order", 0); check("no file is left", not os.path.exists(real(GUARD))); check("the log says so", "told to end with the app" in motion_log()[-1], motion_log())
+
+
+def kill(code=1): timers.clear(); APP.end(code)
+
+
+def motionkilled():
+    motion_on(); arrives(); advance(2000); kill(); undone("the app is killed", 900, 17)
+    check("the file stays, as the helper was new: the next start does without it", os.path.exists(real(GUARD)))
+
+
+def motioncrash():
+    """the window's thread fails; the others run on until the unit has written it down and ended the program"""
+    motion_on(); arrives(); advance(1000); timers.clear(); advance(3000)
+    check("while the app is dying the queue is read", Nav.most <= 2 and len(alive()) == 1, Nav.most); APP.end(0xC0000005); undone("then", 900, 17)
+
+
+def motionhung():
+    motion_on(); arrives(); advance(1000); kept = dict(timers); timers.clear(); advance(4500); check("the app hangs, for less than five seconds: the helper goes on", len(alive()) == 1)
+    undone("and longer", 1400, 18); advance(3000); timers.update(kept); n = len(quick); advance(300)
+    check("the app is back: it says why", "no sign of the app for five seconds" in motion_log()[-1], motion_log()[-2:]); check("and has another one ten seconds later", until(lambda: len(quick) > n + 5, 12000) and len(helpers()) == 2, motion_log()[-3:])
+    end_it(); undone("closed", 0, 16)
+
+
+def motionerror():
+    motion_on(); arrives(); Nav.wrong = [2]; undone("the queue gives an error", 900, 19, True); check("the log says which", "the queue cannot be read (2)" in "".join(motion_log()), motion_log())
+    n = len(quick); check("it is tried again after ten seconds", until(lambda: len(quick) > n + 5, 12000) and len(helpers()) == 2, motion_log()[-3:])
+    Nav.wrong = [2] * 1000; undone("the queue cannot be read at all any more", 300, 19, True); until(lambda: len(helpers()) == 3, 12000); undone("nor by the next one", 1200, 19, True); advance(300)
+    check("three times is enough", "not tried again in this start" in motion_log()[-1], motion_log()[-3:]); advance(30000); check("and no more come", len(helpers()) == 3 and Nav.well()[0], (len(helpers()), Nav.well()))
+
+
+def motionrefused():
+    """the navigation says no. The second time it has taken it all the same"""
+    Nav.refuses, Nav.takes = 4, False; motion_on(); until(lambda: helpers(), 3000); undone("the navigation refuses", 1200, 20); Nav.takes = True
+    until(lambda: len(helpers()) == 2, 12000); undone("it refuses, but has noted it", 1200, 20); check("the log says what it answered", "the navigation refused (4)" in motion_log()[-1], motion_log())
+    until(lambda: len(helpers()) == 3, 12000); undone("a third time", 1200, 20); advance(30000); check("and then no more", len(helpers()) == 3 and len(Nav.asked) == 3 and not quick, (len(helpers()), Nav.asked))
+    check("the page is there all the same", props["now"] == 2)
+
+
+def alone(ms=3000, beats=True):
+    """a helper without the app: a stand-in for the app starts it, and gives signs"""
+    parent = Process("a stand-in", 0x1000 + len(Process.all)); run_ = memory(0) + 1; w32(Nav.MEMORY, run_, int(now)); p = launch("apexmotion.exe", "%x %x" % (parent.number, run_))
+
+    def beat():
+        if parent.code is None and beats: w32(Nav.MEMORY + 4, int(now)); soon_done.append((now + 40, beat))
+    beat(); advance(ms); return p, parent, run_
+
+
+def motionmissing():
+    names_ = re.findall(r'L"(\S+?)", &f\.', open(os.path.join(ROOT, "motion", "helper.c")).read()); check("the functions that it needs", len(names_) == 11, names_)
+    start()
+    for i, name in enumerate(names_):
+        Nav.missing = (name,); p, parent, r = alone(1500); parent.end(0)
+        check("without %s: nothing is asked for" % name, p.code == (26 if i == 0 else 21) and not Nav.asked and not Nav.queues and (i == 0 or (memory(2), memory(3)) == (r << 8 | 21, i + 1)), (p.code, Nav.asked, memory(2), memory(3)))
+    Nav.missing = (); Nav.fails = "create"; p, parent, r = alone(1500); parent.end(0); check("no queue can be made: nothing is asked for", p.code == 22 and not Nav.asked and memory(2) == r << 8 | 22, (p.code, Nav.asked)); Nav.fails = ""
+    p = launch("apexmotion.exe", ""); advance(500); check("started without numbers, by somebody else say, it ends at once", p.code == 28, p.code)
+    p, parent, r = alone(1500); check("with all of them it runs", p.code is None and len(Nav.askers) == 1, p.code); parent.end(0); undone("and ends with whoever started it", 900, 17)
+
+
+def motionfell():
+    """the helper itself fails, in each of the unit's functions that it calls"""
+    Dim.begin(); start(); place(3); Nav.begin(DRIVE)
+    for where in ("make", "create", "construct", "ask", "get", "leave"):
+        Nav.crash = where if where != "leave" else ""; p, parent, r = alone(1500)
+        if where == "leave": check("one that runs", p.code is None); Nav.crash = where; w32(Nav.MEMORY, r + 1); advance(1500)
+        parent.end(0); check("it fails in %s, and says so" % where, p.code == 25 and memory(2) == r << 8 | 25 and (memory(3), memory(4)) == (0xC0000005, 0x41E445F4), (p.code, hex(memory(2)), hex(memory(3))))
+        check("its queue is closed", not Nav.queues and not Nav.stalls, Nav.well())
+        if where != "leave": check("and the navigation knows", not Nav.askers and not Nav.late, Nav.well())
+        else: check("the navigation could not be told, but what it sends into a closed queue costs it nothing", len(Nav.askers) == 1); Nav.askers.clear(); Nav.late = 0
+    Nav.sent.clear(); Nav.asked.clear(); press(7, 0); press(6, 3); check("the page's own helper", until(lambda: Nav.asked, 5000), motion_log()); advance(1000); Nav.crash = "get"
+    advance(1500); check("the app says what happened", any("the helper failed: code c0000005 at 41e445f4" in x for x in motion_log()) and Nav.well()[0], (motion_log(), Nav.well()))
+
+
+def motionleft():
+    """an earlier app hangs somewhere and still gives signs, so its helper is there when the app starts anew"""
+    old = []
+    def early_one(): Nav.begin(DRIVE); old.extend(alone(1500)); check("an earlier one runs", old[0].code is None and len(Nav.askers) == 1)
+    motion_on(before=early_one); then = now; arrives(); check("it was told to end, and did", old[0].code == 16, old[0].code)
+    check("the new one asked only after that: never were there two", [(who, n) for _, who, n in Nav.asked] == [(p.number, 1) for p in helpers()] and len(helpers()) == 2, Nav.asked)
+    check("what the old one had read is not given to the page", all(q[0] >= int(Nav.asked[1][0]) for q in quick), (quick[:2], Nav.asked)); old[1].end(0); end_it(); undone("closed", 0, 16)
+
+
+def motionthere():
+    """another helper is there and does not end: one of an other version, say, that has been hanging for long"""
+    Once.owner = Process("another helper", 0x900); motion_on(); until(lambda: alive(), 3000); then = now
+    check("ours waits, and gives up after ten seconds", until(lambda: not alive(), 13000) and 9000 < now - then < 11500 and helpers()[0].code == 24, (now - then, helpers()[0].code)); advance(1000)
+    check("the log says why", any("another helper does not end" in x for x in motion_log()), motion_log()); check("nothing was asked for", not Nav.asked and not Nav.queues)
+    Once.owner = None; check("once the other has ended, ours comes", until(lambda: len(quick) > 5, 13000), motion_log()); press(6, 0); undone("and then", 900, 16)
+
+
+def motionstuck():
+    """the navigation has no time for the helper, which cannot end"""
+    motion_on(); arrives(); Nav.stuck = 16000; press(7, 3); advance(12000); check("it is said, and there is no second one", "was told to end" in motion_log()[-1] and len(alive()) == 1, motion_log()[-2:])
+    press(7, 0); advance(1000); check("not even when it is wanted", len(helpers()) == 1); n = len(quick); check("once it has ended, there is", until(lambda: len(quick) > n + 5, 8000) and len(helpers()) == 2 and max(q for _, _, q in Nav.asked) == 1, motion_log()[-3:]); Nav.stuck = 0
+    press(6, 0); undone("and then", 900, 16)
+
+
+def motionlate():
+    """the page is not painted for a while: nobody reads what the helper writes"""
+    motion_on(); arrives(); advance(1000); at = inside("painter", "page") | 1; t = next(t for t in threads if t.name == "thread at %x" % at); t.wake += 20000; k = len(quick); advance(19000)
+    check("nothing is read", len(quick) == k); check("the helper goes on all the same, and the queue is read", Nav.most <= 2 and memory(5) > k + 185 and len(alive()) == 1, (Nav.most, memory(5), k))
+    written = memory(7); advance(3000); late_ = quick[k:]; n = next(i for i, (t, _) in enumerate(Nav.sent) if 0 <= late_[0][0] - int(t) < 50)
+    check("then the last twelve seconds come, each one and in its turn", 128 <= len(late_) <= 160 and n >= written - 128 and in_order(late_, Nav.sent[n:n + len(late_)]), (len(late_), n, written))
+    advance(9000); check("and the log says how many did not", re.search(r"\] \d+ in \d+ ms, [6-8]\d lost", "\n".join(motion_log())), motion_log()); press(6, 0); undone("and then", 900, 16)
+
+
+def motionnone():
+    motion_on(None); check("it is asked for", until(lambda: Nav.askers, 4000)); advance(35000); check("the navigation sends nothing: said once", sum("no message in" in x for x in motion_log()) == 1 and not quick, motion_log())
+    check("the helper waits on", len(alive()) == 1 and len(helpers()) == 1); Nav.begin(DRIVE); arrives(); press(6, 0); undone("and then", 900, 16)
+
+
+def motionguard():
+    motion_on(before=lambda: put(GUARD)); advance(20000); check("the last start ended while the helper was new: none in this start, and it is said", not helpers() and "not used in this start" in motion_log()[0] and not quick, motion_log())
+    check("the page is there without it", props["now"] == 2, props); check("the next start tries again", not os.path.exists(real(GUARD)))
+
+
+def motionfile():
+    """the helper cannot be started"""
+    Nav.fails = "start"; motion_on(); advance(15000); check("said once, and the page is there", sum("cannot be started, error 2" in x for x in motion_log()) == 1 and props["now"] == 2 and not os.path.exists(real(GUARD)), motion_log())
+
+
 def speed():
     """how much the program does for each picture, and for each second without one: read by test_speed.py. Counts, not times: the same on every PC"""
     def code(_uc, _at, size, _): work["code"] += size
@@ -1813,6 +2165,6 @@ broken = [hex(a) for a, n in sizes.items() if bytes(uc.mem_read(a + n, 16)) != b
 check("no write behind a block of memory", not broken, broken)
 errors = [x for x in the_log().splitlines() if "ERROR" in x or " there is no " in x]
 if VERBOSE: print(the_log())
-check("no errors in the log but those expected", STORY in ("pagebad", "forced", "badtwice", "mapslow", "mapwrong", "mapdeaf", "mapother", "mapdown", "maptries", "sharedown", "sharetwice", "directstart", "broken", "silent", "busy", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused") or CASE == "map_new" or not errors
+check("no errors in the log but those expected", STORY in ("motionstuck", "pagebad", "forced", "badtwice", "mapslow", "mapwrong", "mapdeaf", "mapother", "mapdown", "maptries", "sharedown", "sharetwice", "directstart", "broken", "silent", "busy", "nothing", "gone", "stale", "other", "wrongplaces", "closed", "refused") or CASE == "map_new" or not errors
       or STORY == "lentslow" and all("but no answer" in e for e in errors), errors)      # DiPO.exe is kept from answering there
 sys.exit(1 if fails else 0)

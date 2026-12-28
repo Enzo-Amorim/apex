@@ -823,9 +823,11 @@ class Road:
 
 
 class Drive:
-    """the same road told to the page in both ways, and what the page shows: every 20 ms the G that stand there"""
+    """the same road told to the page in both ways, and what the page shows: every 20 ms the G that stand there.
+    learned=False: a unit that does not know its sensors yet, speed and turn rate are 0 all the time. late=(from, to): the
+    painter does not come between these seconds, and then gets all at once: the last speed of the slow way, every quick message"""
 
-    def __init__(self, road, quick, page=D.PAGE_OVER, every=0.1, jitter=0.02, frame=0.1, seed=1, faster=1.0, right=1, noise=0.03, skip=lambda t: False, twice=0.0, wild=(), start=1000, slow=True, keep=None, miles=False):
+    def __init__(self, road, quick, page=D.PAGE_OVER, every=0.1, jitter=0.02, frame=0.1, seed=1, faster=1.0, right=1, noise=0.03, skip=lambda t: False, twice=0.0, wild=(), start=1000, slow=True, keep=None, miles=False, learned=True, late=()):
         rng, self.d = random.Random(seed), keep or D.Dash(miles)
         d = self.d
         if not keep: d.command(D.CMD_PAGE, page); d.gps = "asked"; d.ticks = start; d.beat()
@@ -840,15 +842,22 @@ class Drive:
                 w = (w + rng.gauss(0, noise)) * right if w or v else 0.0
                 for when, dv, dw in wild:
                     if t <= when < t + every - 1e-6: v, w = v if dv is None else dv, w if dw is None else dw
+                if not learned: v = w = 0.0
                 news.append((at, "quick", v, w))
                 if rng.random() < twice: news.append((at + rng.choice((0, 0.001, 0.008)), "quick", v, w))
-        news += [(first + k * frame + rng.uniform(0, 0.012), "frame", 0, 0) for k in range(int((road.seconds - first) / frame))]
+        own = random.Random(seed + 1000)                                        # the pictures come at the same moments whatever else is told
+        news += [(first + k * frame + own.uniform(0, 0.012), "frame", 0, 0) for k in range(int((road.seconds - first) / frame))]
         self.side, self.ahead, self.speed, self.grip, self.frames, self.has, side, ahead, speed, step = [], [], [], [], [], [], 0.0, 0.0, 0.0, 0
-        for t, what, a, b in sorted(news):
+        news = [(t, "slow quick frame".split().index(what), what, a, b, t) for t, what, a, b in sorted(news)]
+        if late:
+            missed = [n for n in news if late[0] < n[0] < late[1]]
+            news = [n for n in news if n not in missed] + [(late[1],) + n[1:] for n in [n for n in missed if n[2] == "slow"][-1:] + [n for n in missed if n[2] == "quick"]]
+        for t, _, what, a, b, told_at in sorted(news, key=lambda n: (n[0], n[1], n[5])):
             while step * 0.02 < t: self.side.append(side); self.ahead.append(ahead); self.speed.append(speed); step += 1
             d.ticks = begun + int(round(t * 1000))
-            if what == "slow": d.c.dash_motion(d.ticks & 0xFFFFFFFF, a, b)
-            elif what == "quick": d.quickly(d.ticks, a, b)
+            stamp = begun + int(round(told_at * 1000))
+            if what == "slow": d.c.dash_motion(stamp & 0xFFFFFFFF, a, b)
+            elif what == "quick": d.quickly(stamp, a, b)
             else:
                 d.c.dash_frame(d.ticks & 0xFFFFFFFF, None)
                 car = now_g(); side, ahead, speed = car.side, car.ahead, car.speed
@@ -1000,6 +1009,73 @@ def quick():
     # the car says 0 also when it does not know its speed
     x = Drive(Road(12, 20, side=lambda t: .3), 1, wild=[(k * .1, 0.0, None) for k in range(130)])
     check("a speed of 0 while the slow way says 72 km/h is none: the slow one is taken, and the turn rate still counts", abs(x.frames[-1][3] - 20) < .1 and abs(x.frames[-1][1] - .3) < .03, x.frames[-1])
+
+    # a unit that has not learned its sensors yet says 0 and 0 all the time: that alone is not standing
+    def same(x, y, begin): at = {f[0]: f for f in y.frames}; return max(max(abs(p - q) for p, q in zip(f[1:], at[f[0]][1:])) for f in x.frames if f[0] > begin)
+    bend = Road(14, 20, side=lambda t: .3)
+    x = Drive(bend, 1, learned=False, slow=False)
+    check("speed 0 and turn 0, and nobody else says that it stands: no G and no speed, not 0", not any(h & (D.HAS["side"] | D.HAS["speed"]) for h in x.has), sorted(set(x.has)))
+    x, y = Drive(bend, 1, learned=False), Drive(bend, 0)
+    check("the slow way says that it drives: all is as it was without the quick one", same(x, y, 0) < .001 and x.most.right == y.most.right, (same(x, y, 0), x.most.right, y.most.right))
+    road = Road(16, 0, LAUNCH)
+    x, y = Drive(road, 1, learned=False), Drive(road, 0)
+    moves = next(t for t, _, _, v in y.frames if v > .6)
+    check("the slow way says that it stands: 0 G. It drives off: from then on (%.1f s) as it was without the quick one" % moves, all(f[2] == 0 and h & D.HAS["side"] for f, h in zip(x.frames, x.has) if 2 < f[0] < 3) and same(x, y, moves + .8) < .02, same(x, y, moves + .8))
+    x = Drive(Road(14, 14, ramp((0, 0), (4, -.4))), 1, slow=False)
+    check("a speed that has come down to 0 before our eyes is standing, whoever else is silent", max(map(abs, x.frames[-1][1:])) < .01 and x.has[-1] & D.HAS["side"] and x.has[-1] & D.HAS["speed"], (x.frames[-1], x.has[-1]))
+
+    x = Drive(bend, 1, slow=False, wild=[(k * .1, 0.0, 0.0) for k in range(60, 140)])
+    check("a speed that falls from 72 km/h to 0 at once is lost, not standing: no G", not any(h & D.HAS["side"] for f, h in zip(x.frames, x.has) if f[0] > 7), x.has[-1])
+    d, seen = D.Dash(), []
+    d.command(D.CMD_PAGE, D.PAGE_OVER); d.gps = "asked"; d.ticks = 1000; d.beat()
+    for k in range(100):
+        d.ticks += 100; d.quickly(d.ticks, 0.0, 0.0)
+        if k < 40 and k % 5 == 0: d.c.dash_motion(d.ticks, 0.0, 80.0)
+        d.frame(); seen.append(bool(now_g().has & D.HAS["side"]))
+    check("and what the slow way said of standing counts for 3 s, not for ever", seen[39] and not any(seen[72:]), seen)
+
+    # each message is of its own time, whenever the painter gets it
+    road = Road(30, 0, soft((0, 0), (5, 0), (5.3, .62), (10, .45), (15, .1), (17, -.6), (19, 0), (30, 0)), lambda t: .5 if 20 < t < 23 else 0)
+    x = Drive(road, 1, late=(3, 15.8)); clock = [LIB.sport_sprint_ms()]
+    y = Drive(road, 1); clock.append(LIB.sport_sprint_ms())
+    new = [(f, h) for f, h in zip(x.frames, x.has) if f[0] > 15.8]
+    check("12.8 s of messages at one stroke: from the first picture on it is as if they had come in time", new[0][1] & D.HAS["grip"] and same(x, y, 16.2) < .02, (same(x, y, 16.2), new[0]))
+    check("and so are the records; the clock from 0 to 100 has the same time or none", all(abs(getattr(x.most, k) - getattr(y.most, k)) < .01 for k in ("pull", "brake", "right", "left")) and clock[1] > 3000 and clock[0] in (0, clock[1]), (x.most.pull, y.most.pull, clock))
+    bend, bad = Road(16, 20, side=lambda t: .3), []
+    for name, old in (("one", [0]), ("100 of them", range(100))):
+        for before in (0, 1):                                                # 0: they are the first that ever come, 1: there were some of now
+            y = Drive(bend, before, seed=5)
+            d, t = y.d, y.d.ticks
+            was = now_g()
+            for k in old: d.quickly(t - 12800 + k * 100, 33.0, -40.0)
+            d.frame(); car = now_g()
+            if (car.has & D.HAS["grip"]) != (was.has & D.HAS["grip"]) or abs(car.side - was.side) > .01 or abs(car.speed - was.speed) > .1: bad.append((name, before, car.side, was.side, car.speed, was.speed))
+            if d.laps().left > .02 and (before or name == "one"): bad.append((name, before, "record", d.laps().left))
+            if before:
+                d.ticks += 90; d.quickly(d.ticks - 5, 20.0, .3 * 9.81 / 20 * 57.29578); d.frame()
+                if not now_g().has & D.HAS["grip"] or abs(now_g().side - .3) > .02: bad.append((name, "the next one of now", now_g().side))
+    check("messages that are 3 to 13 s old are not shown as now, and take nothing away from those of now; one alone is no record", not bad, bad)
+    road = Road(14, 0, LAUNCH)
+    out = []
+    for old in (0, 1):
+        x = Drive(Road(6.5, 0, LAUNCH), 0, seed=2)
+        d, t = x.d, x.d.ticks
+        if old:
+            for k in range(20): d.quickly(t - 12000 + k * 100, 12.0, 0.1)
+        for k in range(16): d.c.dash_motion((t + 200 + 500 * k) & 0xFFFFFFFF, 15.0 + k * 1.2, 80.0)
+        out.append(d.c.sport_sprint_ms())
+    check("nor do they stop the clock from 0 to 100 that runs on the slow way", out[0] == out[1] > 0, out)
+    d = D.Dash()
+    d.command(D.CMD_PAGE, D.PAGE_OVER); d.gps = "asked"; d.ticks = 1000; d.beat()
+    course = 0.0
+    for k in range(3):                                                       # late three times: a corner to the right was missed, and there is one to the left just now
+        d.ticks += 12800; d.c.dash_motion(d.ticks, 8.0, course % 360)
+        for n in range(128): d.quickly(d.ticks - 12790 + n * 100, 8.0, 26.0 if 40 <= n < 100 else 0.1)
+        for n in range(60):
+            d.ticks += 100; turns = -40.0 if n < 15 else 0.1
+            course += turns / 10; d.quickly(d.ticks, 8.0, turns)
+            if n % 5 == 4: d.c.dash_motion(d.ticks, 8.0, course % 360)
+    check("a corner that is over is no evidence of the sign of the one that is now", d.state()["right"] != -1, d.state()["right"])
 
     # which sign is a turn to the right? the direction says so
     def late_course(road, late=.8): k = int(late / Road.DT); road.course = [road.course[0]] * k + road.course[:-k]; return road

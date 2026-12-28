@@ -20,6 +20,14 @@ emulator, against stand-ins for the unit's own programs, its decoder, its displa
 
 The car's dials, warning lights and speed are drawn by another computer. Apex cannot change or cover them.
 
+## Install
+
+1. In [Homebrew](https://github.com/aaayd/SPAppstore), open **Repositories** and add `Enzo-Amorim/sensus-apps`.
+2. Unplug the iPhone. Open **Apps**, install **Apex** and open it.
+3. Plug the iPhone in by cable.
+
+The package itself is in [packages/](packages/). It is made for the IHU 3.2 only.
+
 ## Before you use it
 
 - Try it parked. On a public road the choice of page is made before you drive.
@@ -34,6 +42,9 @@ The car's dials, warning lights and speed are drawn by another computer. Apex ca
 Nothing that stays. The larger picture is a change in the memory of the unit's running CarPlay program. The pictures behind the
 wheel come from memory of our own, to which two registers of the display chip are pointed; the car's own map is not drawn over.
 A restart undoes all of it. No firmware, no settings, and nothing starts with the car.
+
+Until that restart the car's own CarPlay page may show wrong colours after Apex was used: two owners report purple and green
+with CarPlay Full, which stands on the same CarPlay Core. Restart the unit to use the car's own page again.
 
 If our page ends badly within its first minute, the next start leaves the driver display alone and says so.
 

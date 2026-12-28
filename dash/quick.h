@@ -20,7 +20,8 @@ typedef struct {
 } quick_now;
 
 void quick_init(void);
-/* One message. told: the speed by the slow way, below 0: not known. 1: it was taken */
+/* One message, of the time that it says: one that comes late is kept for what it was then, and never shown as now.
+ * told: the speed by the slow way at that time, below 0: not known. 1: it was taken */
 int quick_take(const dash_quick *m, float told);
 /* The direction as the slow way tells it: from this it learns which sign a turn to the right has. 1: it has just learned that it is the other one */
 int quick_heading(u32 ticks, float speed, float course);

@@ -20,6 +20,7 @@
 #define SET_OFF_MS 230         /* the pulses of a car that sets off need 0.28 s through the low-pass before the told speed is no longer 0, give or take 0.05; and all speeds here are those of 0.05 s ago */
 #define ODD_SIDE 0.5f          /* the same for sideways, in g */
 #define SLOW 1.39f             /* 5 km/h */
+#define STANDS 0.6f            /* metres a second: the slow way tells whole km/h, and positions wander */
 #define G 9.81f
 #define RAD 0.0174533f
 enum { GAPS = 24, PROOF = 5, HOPE_MS = 1200, SETTLE_MS = 600 };
@@ -31,7 +32,7 @@ static struct {
   /* the even clock of the speed */
   u32 at, said; float every, gap[GAPS]; int gaps, other;
   /* the speed */
-  int moving, odd, zero, off, stopped; u32 begun, speed_at, odd_at, zero_at; float told, ahead; car c;
+  int moving, odd, zero, off, stopped, ran; u32 begun, speed_at, odd_at, zero_at; float told, ahead; car c;
   /* the turn */
   int turning, odd_turn; u32 turn_at, turn_odd_at; float side;
   last sides, aheads;
@@ -146,10 +147,13 @@ static int take_speed(u32 ticks, float speed, float told)
   if (speed == 0) {                                  /* 0 is also what the car says when it does not know */
     if (!q.zero) q.zero_at = ticks;
     q.zero = 1;
-    if (q.moving ? m_abs(q.told) > 1 || (told > 2 && since(ticks, q.zero_at) > 1500) : told > 2) return 0;
+    if (q.moving && m_abs(q.told) > 1) return 0;
+    /* A unit that has not learned its sensors yet says 0 all the time. So somebody else has to say that the car stands, or its speed has come down to 0 before our eyes */
+    if (q.moving ? (told < 0 ? !q.ran : told > (q.ran ? 2 : STANDS) && since(ticks, q.zero_at) > (q.ran ? 1500 : 0)) : told < 0 || told > STANDS) { q.moving = 0; return 0; }
   }
   stood = q.moving && q.zero && speed > 0 && since(ticks, q.zero_at) >= 500;
   q.zero = speed == 0;
+  if (speed != 0) q.ran = 1;
   if (!q.moving) {                                   /* the first one. It begins as if the speed were even; what is wrong in that is gone after SETTLE_MS */
     q.moving = 1; q.begun = q.at = q.said = q.speed_at = ticks;
     q.gaps = q.other = 0;
@@ -195,7 +199,7 @@ static int take_turn(u32 ticks, float turn, float told)
   }
   q.odd_turn = 0;
   if (!q.turning) q.sides.n = 0;
-  else q.by_turn += turn * (float)gap / 1000;
+  else if (since(q.course_at, ticks) < 500) q.by_turn += turn * (float)gap / 1000;       /* what the direction has already behind it is no evidence of what comes */
   q.turning = 1; q.side = side; q.turn_at = ticks;
   keep(&q.sides, side);
   return 1;
@@ -206,12 +210,13 @@ int quick_take(const dash_quick *m, float told)
   i32 gap = (i32)(m->ticks - q.heard);
   int taken = 0;
   q.off = 0;
-  if (!(m->has & (DASH_HAS_TURN | DASH_HAS_SPEED)) || (q.on && gap <= 0 && gap > -5000)) return 0;       /* nothing in it, or the same again, or an older one */
+  if (!(m->has & (DASH_HAS_TURN | DASH_HAS_SPEED)) || (q.on && gap <= 0 && gap > -60000)) return 0;      /* nothing in it, or the same again, or an older one: a queue holds 13 s of them */
   if (!q.on || gap <= 0 || gap >= QUICK_QUIET_MS) { q.moving = q.turning = q.has_course = q.odd = q.odd_turn = 0; q.by_turn = q.by_course = 0; }
   if (q.moving && since(m->ticks, q.speed_at) >= QUICK_QUIET_MS) q.moving = 0;
   if (q.turning && since(m->ticks, q.turn_at) >= QUICK_QUIET_MS) q.turning = 0;
   q.on = 1; q.heard = m->ticks;
   if (m->has & DASH_HAS_SPEED) taken |= take_speed(m->ticks, m->speed, told);
+  if (m->has & DASH_HAS_SPEED && m->speed == 0 && m->turn == 0 && !taken) { if (!q.moving) q.turning = 0; return 0; }       /* and if it does not stand, a turn rate of exactly 0 is no more true than the speed */
   if (m->has & DASH_HAS_TURN) taken |= take_turn(m->ticks, m->turn, told);
   return taken;
 }

@@ -28,6 +28,7 @@ static struct {
   u32 told_ticks;
   int has_g;
   float want_side, want_ahead, side, ahead;           /* in g: worked out, and as shown on the way there */
+  int sprint_has; u32 sprint_ticks;
   int sprint_quick;               /* the last speed that the clock of the sprint got was from the quick way */
   int quick, printed;             /* what the quick way gave for the last picture (QUICK_), and: grip and pace are set */
   u32 quick_since, printed_ticks;
@@ -115,10 +116,15 @@ int dash_laps(void) { return lap_count(); }
 /* ---- how hard it brakes, pulls and turns, from how speed and heading change: the slope of a line through the last
  * two seconds. That is honest for a bend or a launch, about a second late, and blind to a bump. ---- */
 /* the clock of the sprint. The two ways are not as late as each other, so it never runs from the one to the other */
-static void sprint(u32 ticks, float v, int quick)
+static void sprint(u32 ticks, float v, const quick_now *q)
 {
-  if (quick != g.sprint_quick) sport_other_speed();
-  g.sprint_quick = quick;
+  int quick = q != 0;
+  if (quick != g.sprint_quick) {
+    if (g.sprint_has && (i32)(ticks - g.sprint_ticks) < 0) return;           /* an old one does not take it from the other way */
+    sport_other_speed();
+  }
+  g.sprint_quick = quick; g.sprint_has = 1; g.sprint_ticks = ticks;
+  if (q && q->off) sport_sets_off(q->off_at);
   sport_speed(ticks, v);
 }
 static int quick_has(u32 ticks) { quick_now q; quick_read(ticks, &q); return q.has; }
@@ -161,16 +167,24 @@ void dash_motion(u32 ticks, float speed, float course)
   moves(ticks, speed, course);
   g.dirty = 1;
 }
+static float slow_at(u32 ticks)                        /* the speed by the slow way about that time, below 0: not known */
+{
+  float v = -1;
+  u32 least = OLD_MS;
+  int i;
+  for (i = 0; i < g.samples; i++) {
+    u32 t = g.sample[i].t, d = since(ticks, t) + since(t, ticks);
+    if (d < least) { least = d; v = g.sample[i].v; }
+  }
+  return v;
+}
 void dash_quickly(const dash_quick *m)
 {
   quick_now q;
-  if (!quick_take(m, g.speed)) return;
+  if (!quick_take(m, slow_at(m->ticks))) return;
   quick_read(m->ticks, &q);
   if ((q.has & (QUICK_SIDE | QUICK_AHEAD)) == (QUICK_SIDE | QUICK_AHEAD) && !(g.car.has & CAR_G)) lap_most(1, q.most_side, q.most_ahead, -1);
-  if (q.has & QUICK_SPEED && !(g.car.has & CAR_SPEED)) {
-    if (q.off) sport_sets_off(q.off_at);
-    sprint(q.at, m_abs(q.speed), 1);
-  }
+  if (q.has & QUICK_SPEED && !(g.car.has & CAR_SPEED)) sprint(q.at, m_abs(q.speed), &q);
   g.dirty = 1;
 }
 

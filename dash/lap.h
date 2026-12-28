@@ -31,5 +31,6 @@ int lap_line_get(lap_line *to);                            /* 1: there is one */
 void lap_clear(void);                                      /* laps, best and peaks; the line stays */
 void lap_position(u32 ticks, i32 lat, i32 lon, float heading);           /* each new position, when it was taken, and the direction (below 0: not known) */
 void lap_most(int has_g, float side, float ahead, float speed);          /* each new value; speed below 0: not known */
+void lap_mirror(void);                                     /* right was left: the most of each is changed round */
 void lap_read(u32 ticks, lap_state *to);
 int lap_count(void);

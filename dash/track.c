@@ -9,7 +9,7 @@ enum { WIDE = 640, FIRST = 56, ROWS = 360, PARTS = 10 };                    /* t
 enum { UNLIT = 0xff201340, VEIL = 0xc0000000 };
 
 typedef u32 __attribute__((may_alias)) point;
-static struct { point ground[WIDE * ROWS]; int kind, fresh, painted; u32 slot, sign[PARTS]; } t;
+static struct { point ground[WIDE * ROWS]; int kind, fresh, painted; u32 tenth, slot, sign[PARTS]; } t;
 
 /* ---- the ground, and the parts on it ---- */
 static void copy(point *to, const point *from, int x, int y, int w, int h)
@@ -81,13 +81,14 @@ static u32 g_sign(const dash_car *v, const lap_state *l, float g)
   if (v->has & CAR_G) k = stir(stir(k, steps(v->side, g)), steps(v->ahead, g));
   return stir(stir(stir(stir(k, steps(l->right, g)), steps(l->left, g)), steps(l->brake, g)), steps(l->pull, g));
 }
+static float g_now(const dash_car *v) { return v->has & CAR_QUICK ? v->grip : hyp(v->side, v->ahead); }
 static void g_number(canvas *c, const dash_car *v, float right, float y, float h, u32 off)
 {
   char o[16];
-  tenths(o, hyp(v->side, v->ahead));
+  tenths(o, g_now(v));
   seg(c, v->has & CAR_G ? o : "-.-", right, y, h, v->has & CAR_G ? LIVE : DEEP, off, CV_RIGHT);
 }
-static u32 g_tenth(const dash_car *v) { return v->has & CAR_G ? whole(hyp(v->side, v->ahead) * 10) : 9999; }
+static u32 g_tenth(const dash_car *v) { return v->has & CAR_G ? whole(g_now(v) * 10) : 9999; }
 
 /* ---- 1. before there is a line: the field of G, large, and what to do ---- */
 #define FY 172.0f
@@ -209,9 +210,9 @@ static void ground_ended(canvas *c, const lap_state *l)
 }
 static void page_ended(canvas *c, const lap_state *l)
 {
-  if (!l->new_best || !part(c, 0, t.slot, 110, 80, 420, 20)) return;
-  stripes(c, 110, 80, 420, 20, LABEL, (float)(t.slot % 1000) * 5);
-  stripes(c, 110, 366, 420, 20, LABEL, (float)(t.slot % 1000) * 5);
+  if (!l->new_best || !part(c, 0, t.tenth, 110, 80, 420, 20)) return;
+  stripes(c, 110, 80, 420, 20, LABEL, (float)(t.tenth % 1000) * 5);
+  stripes(c, 110, 366, 420, 20, LABEL, (float)(t.tenth % 1000) * 5);
 }
 
 /* ---- 4. the band over the navigation's map ---- */
@@ -230,7 +231,7 @@ static void ground_over(canvas *c, int lap, int miles, int demo)
 static void page_over(canvas *c, const dash_car *v, const lap_state *l, int miles)
 {
   int ended = l->ended_ms < LAP_SHOWN_MS, has = ended ? l->has_gain : l->has_diff, d = has ? apart(ended ? l->gain : l->diff) : 9999;
-  u32 n = v->has & CAR_SPEED ? whole(v->speed * (miles ? 2.236936f : 3.6f)) : 9999, k;
+  u32 n = v->has & CAR_SPEED ? whole((v->has & CAR_QUICK ? v->pace : v->speed) * (miles ? 2.236936f : 3.6f)) : 9999, k;
   float p[12];
   char o[16];
   if (part(c, 0, n, 104, 376, 56, 32)) { digits(o, n, 1); seg(c, n < 1000 ? o : "--", 157, 406, 28, n < 1000 ? INK : DEEP, 0, CV_RIGHT); }
@@ -257,10 +258,10 @@ int track_paint(canvas *c, int over, const dash_car *v, const lap_state *l, u32 
 {
   int kind = over ? l->line ? OVER_LAP : OVER_TRIP : !l->line ? ON_FREE : l->ended_ms >= LAP_SHOWN_MS ? ON_LAPS : l->new_best ? ON_BEST : ON_ENDED;
   int whole_kind = kind * 4 + (miles ? 2 : 0) + (v->demo ? 1 : 0) + (kind == ON_ENDED || kind == ON_BEST ? l->laps * 32 : 0);
-  u32 slot = l->runs ? l->now_ms / 100 : ticks / 100;
+  u32 now = l->runs ? l->now_ms : ticks, slot = now / (v->has & CAR_QUICK ? 50 : 100);       /* ten pictures a second; twenty, if somebody asks for so many and there is something new for them */
   t.fresh = anew || whole_kind != t.kind;
   if (!t.fresh && slot == t.slot) return 0;
-  t.slot = slot; t.kind = whole_kind;
+  t.slot = slot; t.tenth = now / 100; t.kind = whole_kind;
   t.painted = t.fresh;
   if (t.fresh) {
     cv_clear(c, over ? 0 : BLACK);

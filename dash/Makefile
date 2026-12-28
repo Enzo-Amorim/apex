@@ -5,8 +5,8 @@
 #   make arm    compiles the same files as for the unit: no warning, small frames, and no call that the unit does not have
 #   make sheet  build/track-sheet.jpg
 #   make font   font_sport.c again from the fonts in FONTS
-SRC   := canvas.c dash.c demo.c font_data.c font_sport.c lap.c sport.c track.c
-HEAD  := canvas.h dash.h lap.h look.h sport.h
+SRC   := canvas.c dash.c demo.c font_data.c font_sport.c lap.c quick.c sport.c track.c
+HEAD  := canvas.h dash.h lap.h look.h quick.h sport.h track.h
 WARN  := -std=c11 -Wall -Wextra -Wconversion -Wno-sign-conversion -Werror
 PY    ?= python3
 FONTS ?= ../../refs/fonts

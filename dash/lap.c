@@ -170,6 +170,8 @@ void lap_most(int has_g, float side, float ahead, float speed)
   if (speed > l.top) l.top = speed;
 }
 
+void lap_mirror(void) { float r = l.right; l.right = l.left; l.left = r; }
+
 void lap_read(u32 ticks, lap_state *o)
 {
   u32 old = l.have ? since(ticks, l.at) : GIVEN_UP_MS + 1;

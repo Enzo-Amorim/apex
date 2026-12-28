@@ -48,6 +48,10 @@ void dash_beat(const dash_moment *now);                    /* whenever the host 
 /* The car's own speed (metres a second) and direction (degrees), each time it tells them, about twice a second. As
  * long as they come, speed, heading and G are from here; else they are worked out from the positions. */
 void dash_motion(u32 ticks, float speed, float course);
+/* The quick way to the same (quick.h). As long as these come, G and speed are from here; after 700 ms without one it goes on as above. */
+enum { DASH_HAS_TURN = 1, DASH_HAS_SPEED = 2, DASH_HAS_AHEAD = 4 };
+typedef struct { u32 ticks; float speed, turn, ahead; int has; } dash_quick;   /* m/s; degrees a second as told; g */
+void dash_quickly(const dash_quick *q);        /* one message; called on the painter's thread, in order, none left out */
 u32 dash_lap_ms(u32 ticks);                              /* how far into the made-up drive a picture of this moment is, for the preview on a PC */
 void dash_shown(dash_car *to);                             /* what the pages show now, for the tests */
 void dash_news(const dash_car *car);                       /* what else the car says (sport.h); it goes before what is worked out here */

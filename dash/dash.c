@@ -2,10 +2,12 @@
  * What the dashboard knows and how it draws it. See dash.h. */
 #include "dash.h"
 #include "track.h"
+#include "quick.h"
 
 enum { BG = 0xff05070a, WHITE = 0xffffffff, GREY = 0xff8d97a2, DIM = 0xff39414b, RED = 0xffff6b57, GOLD = 0xffe3b341 };              /* the calibration frame */
 enum { NIGHT = 0xff000000, INK = 0xfff6f1e4, ORANGE = 0xffff8a1f, VIOLET = 0xff8a5cf0, DEEP = 0xff2b1a52, LIVE = 0xff97ff4a };         /* the compass, as in sport.c */
 enum { SAMPLES = 5, WINDOW_MS = 2300, OLD_MS = 3000 };          /* how fast speed and heading change: from the last five, two seconds */
+enum { GLIDE_MS = 260, GLIDE_QUICK_MS = 80, HAND_OVER_MS = 500, PRINT_MS = 180 };      /* GLIDE: values twice a second, and ten times. PRINT: with a picture every 100 or 50 ms a number stands for 200 */
 
 static struct {
   dash_env env;
@@ -26,6 +28,10 @@ static struct {
   u32 told_ticks;
   int has_g;
   float want_side, want_ahead, side, ahead;           /* in g: worked out, and as shown on the way there */
+  int sprint_quick;               /* the last speed that the clock of the sprint got was from the quick way */
+  int quick, printed;             /* what the quick way gave for the last picture (QUICK_), and: grip and pace are set */
+  u32 quick_since, printed_ticks;
+  float grip, pace;
   /* the trip */
   float trip_m, top;
   u32 trip_ms, moving_ms;
@@ -75,6 +81,7 @@ void dash_init(const dash_env *env, int miles)
   cv_clip(&g.cv, 0, 0, DASH_W, DASH_H);
   sport_init();
   lap_init();
+  quick_init();
   g.miles = miles;
   sport_miles(miles);
   g.speed = -1;
@@ -107,6 +114,14 @@ int dash_laps(void) { return lap_count(); }
 
 /* ---- how hard it brakes, pulls and turns, from how speed and heading change: the slope of a line through the last
  * two seconds. That is honest for a bend or a launch, about a second late, and blind to a bump. ---- */
+/* the clock of the sprint. The two ways are not as late as each other, so it never runs from the one to the other */
+static void sprint(u32 ticks, float v, int quick)
+{
+  if (quick != g.sprint_quick) sport_other_speed();
+  g.sprint_quick = quick;
+  sport_speed(ticks, v);
+}
+static int quick_has(u32 ticks) { quick_now q; quick_read(ticks, &q); return q.has; }
 static void moves(u32 ticks, float v, float c)
 {
   int i, n = 0;
@@ -117,7 +132,7 @@ static void moves(u32 ticks, float v, float c)
   if (g.samples == SAMPLES) { for (i = 1; i < SAMPLES; i++) g.sample[i - 1] = g.sample[i]; g.samples--; }
   g.sample[g.samples].t = ticks; g.sample[g.samples].v = v; g.sample[g.samples].c = c;
   g.samples++;
-  sport_speed(ticks, v);
+  if (!(quick_has(ticks) & QUICK_SPEED)) sprint(ticks, v, 0);
   for (i = 0; i < g.samples; i++) if (since(ticks, g.sample[i].t) <= WINDOW_MS) {
     float t = -(float)(since(ticks, g.sample[i].t)) / 1000, dv = g.sample[i].v - v, dc = g.sample[i].c - c;
     st += t; sv += dv; sc += dc; stt += t * t; stv += t * dv; stc += t * dc;
@@ -130,7 +145,7 @@ static void moves(u32 ticks, float v, float c)
   g.want_side = ((float)n * stc - st * sc) / d * 0.0174533f * (v + sv / (float)n) / 9.81f;     /* the mean speed of the same time: with the last one, a corner left on the throttle is told a fifth too hard */
   if (g.want_ahead > 1.5f) g.want_ahead = 1.5f; else if (g.want_ahead < -1.5f) g.want_ahead = -1.5f;
   if (g.want_side > 1.5f) g.want_side = 1.5f; else if (g.want_side < -1.5f) g.want_side = -1.5f;
-  if (!(g.car.has & CAR_G)) lap_most(1, g.want_side, g.want_ahead, -1);
+  if (!(g.car.has & CAR_G) && !quick_has(ticks)) lap_most(1, g.want_side, g.want_ahead, -1);
 }
 static int is_told(u32 ticks) { return g.told && since(ticks, g.told_ticks) < OLD_MS; }
 void dash_motion(u32 ticks, float speed, float course)
@@ -142,7 +157,20 @@ void dash_motion(u32 ticks, float speed, float course)
   if (speed > g.top) g.top = speed;
   lap_most(0, 0, 0, speed);
   if (speed >= 1.5f) { if (!g.has_course) g.shown = wrap(course); g.course = wrap(course); g.has_course = 1; }
+  if (quick_heading(ticks, speed, course)) { lap_mirror(); g.quick_since = ticks; }       /* it was the other way round: what is shown glides there */
   moves(ticks, speed, course);
+  g.dirty = 1;
+}
+void dash_quickly(const dash_quick *m)
+{
+  quick_now q;
+  if (!quick_take(m, g.speed)) return;
+  quick_read(m->ticks, &q);
+  if ((q.has & (QUICK_SIDE | QUICK_AHEAD)) == (QUICK_SIDE | QUICK_AHEAD) && !(g.car.has & CAR_G)) lap_most(1, q.most_side, q.most_ahead, -1);
+  if (q.has & QUICK_SPEED && !(g.car.has & CAR_SPEED)) {
+    if (q.off) sport_sets_off(q.off_at);
+    sprint(q.at, m_abs(q.speed), 1);
+  }
   g.dirty = 1;
 }
 
@@ -255,14 +283,26 @@ static void page_frame(void)
 /* what the pages are to show: what the car says, and beside it what is worked out here from position and speed */
 static void gather(dash_car *c, u32 ticks, u32 dt_ms)
 {
-  float part = (float)dt_ms / 260;
+  float part, side, ahead;
   int known = g.has_g && g.samples && since(ticks, g.sample[g.samples - 1].t) < OLD_MS;
+  quick_now q;
+  quick_read(ticks, &q);
+  side = q.has & QUICK_SIDE ? q.side : known ? g.want_side : 0;
+  ahead = q.has & QUICK_AHEAD ? q.ahead : known ? g.want_ahead : 0;
+  known |= (q.has & (QUICK_SIDE | QUICK_AHEAD)) == (QUICK_SIDE | QUICK_AHEAD);
+  if (q.has != g.quick) { g.quick = q.has; g.quick_since = ticks; g.printed = 0; }
+  part = (float)dt_ms / (float)(q.has && since(ticks, g.quick_since) >= HAND_OVER_MS ? GLIDE_QUICK_MS : GLIDE_MS);       /* from the one way to the other without a jump */
   *c = g.car;
   if (part > 1) part = 1;
-  g.side += ((known ? g.want_side : 0) - g.side) * part;           /* two values a second, a dozen pictures: it glides from one to the next */
-  g.ahead += ((known ? g.want_ahead : 0) - g.ahead) * part;
+  g.side += (side - g.side) * part;                  /* two values a second, a dozen pictures: it glides from one to the next */
+  g.ahead += (ahead - g.ahead) * part;
   if (!(c->has & CAR_G) && known) { c->has |= CAR_G; c->side = g.side; c->ahead = g.ahead; }
-  if (!(c->has & CAR_SPEED) && g.speed >= 0) { c->has |= CAR_SPEED; c->speed = g.speed; }
+  if (!(c->has & CAR_SPEED) && (q.has & QUICK_SPEED || g.speed >= 0)) { c->has |= CAR_SPEED; c->speed = q.has & QUICK_SPEED ? m_abs(q.speed) : g.speed; }
+  if (q.has) {
+    if (!g.printed || since(ticks, g.printed_ticks) >= PRINT_MS) { g.printed = 1; g.printed_ticks = ticks; g.grip = m_sqrt(c->side * c->side + c->ahead * c->ahead); g.pace = c->speed; }
+    c->has |= CAR_QUICK; c->grip = g.grip; c->pace = g.pace;
+    c->corner = q.has & QUICK_SIDE && !(g.car.has & CAR_G) ? m_abs(q.most_side) : m_abs(c->side);
+  }
   if (!(c->has & CAR_HEADING) && g.has_course) { c->has |= CAR_HEADING; c->heading = wrap((float)m_round(g.course)); }
   if (!(c->has & CAR_TRIP) && g.trip_ms) {
     c->has |= CAR_TRIP;
@@ -366,6 +406,8 @@ const char *dash_state_json(void)
   at = put_number(g.state, at, g.trip_ms, 1);
   at = put_text(g.state, at, ",\"top\":");
   at = put_tenths(g.state, at, g.top);
+  at = put_text(g.state, at, ",\"right\":");                       /* the sign of a right turn in the quick messages, null: not learned yet */
+  at = put_text(g.state, at, quick_side() > 0 ? "1" : quick_side() < 0 ? "-1" : "null");
   at = put_text(g.state, at, ",\"version\":\"" DASH_VERSION "\"}");
   return g.state;
 }

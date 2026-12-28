@@ -17,7 +17,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 STORIES = ["show", "small", "menu", "jam", "silent", "nothing", "gone", "stale", "other", "closed", "refused", "back", "busy", "leave", "own", "faster", "clock", "swipes", "broken", "early", "again", "tile", "smalltile", "rival", "connecting", "wrongplaces", "show_new", "menu_new", "leave_new", "tile_new", "other_new", "connecting_new", "wrongplaces_new",
-           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "cut", "page", "pageover", "pageslow", "pagebad", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "sametime"]
+           "map", "mapchip", "mapkeys", "mapslow", "mapother", "map_new", "mapdown", "maptries", "mapback", "mapwrong", "mapdeaf", "maptaken", "share", "shareknown", "shareother", "sharedown", "sharetwice", "early4", "cut", "page", "pageover", "pageslow", "pagebad", "laps", "direct", "directother", "directfew", "directstart", "sorting", "reverse", "reverse_call", "reverse_dark", "reverse_short", "reverse_end", "reverse_new", "lateword", "replug", "sametime"]
 if len(sys.argv) < 2 or sys.argv[1] not in STORIES + ["speed"]:              # speed: for test_speed.py
     with ThreadPoolExecutor(min(len(STORIES), os.cpu_count() or 1)) as pool:       # each story is a program of its own
         done = list(pool.map(lambda s: subprocess.run([sys.executable, __file__, s] + sys.argv[1:], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT), STORIES))
@@ -308,7 +308,9 @@ def on_call(_uc, at, _size, _):
             return 258
         current.waits_for = files[e]
         return pause("Wait", NEVER if ms == 0xFFFFFFFF else now + ms, lambda: events.get(e), end)
-    elif n in ("GetLocalTime", "GetSystemTime"): uc.mem_write(arg(0), struct.pack("<8H", 2026, 12, 6, 26, 12, 30, 15, 0))
+    elif n == "GetSystemTime": s = 45000 + int(now // 1000); uc.mem_write(arg(0), struct.pack("<8H", 2026, 12, 6, 26, s // 3600, s // 60 % 60, s % 60, int(now % 1000)))
+    elif "@QVICIF" in n: r = Unit.asked(n)
+    elif n == "GetLocalTime": uc.mem_write(arg(0), struct.pack("<8H", 2026, 12, 6, 26, 12, 30, 15, 0))
     elif n == "GetLastError": r = last_error
     elif n == "SetLastError": last_error = arg(0)
     elif n == "GetDiskFreeSpaceExW": uc.mem_write(arg(1), struct.pack("<Q", free_mb << 20)); r = 1
@@ -1586,6 +1588,42 @@ def pageover():
     press(6, 1); advance(600); check("Auto, and nobody guides a route: our page", props["now"] == 2, props)
     Dim.alive = False; Car.unplug(); press(6, 4); advance(2500); check("the numbers over the map, and the iPhone is gone: our page alone", props["now"] == 2, props)
     press(6, 2); advance(1000); check("the map, and the iPhone is gone: the car's own", bytes(uc.mem_read(Dim.DU, 0x70000)) == Dim.before and props["now"] == 0, props)
+
+
+class Unit:
+    """the unit's own library for apps, QtVictoriaIF.dll: the car's position, its speed and its direction, twice a second each"""
+    on, heard = False, {}
+
+    def asked(n):
+        if not Unit.on: return 0
+        if n.startswith(("?GetInstance@QVICIFLocation", "?GetInstance@QVICIFCarStat")): return SCRATCH + 192
+        if n.startswith(("?SetOnEventCallback@QVICIFLocation", "?AddEventCallback@QVICIFCarStat")): Unit.heard[n[1:4]] = arg(1); return 1
+        return 1 if n.startswith(("?RequestGNSSData", "?SetOff", "?DeleteEvent")) else 0
+
+    def says(which, slot, *args): pending.append((u32(u32(Unit.heard[which]) + 4 * slot), (0,) + args))
+
+
+def laps():
+    sys.path.insert(0, os.path.join(ROOT, "dash", "tools")); import dash as D
+    way = D.Circuit(paces=(.9, 1.0, .95), before=60.0, length=600.0); Unit.on = True; Dim.begin(); start(); place(3); advance(300)
+    press(7, 1); press(6, 3); check("the lap page, and no line yet", until(lambda: props["now"] == 2, 4000) and props["lineState"] == 2, props)
+    then, a_line = now, None
+    def drive(to):                                                      # to a second of the circuit
+        nonlocal a_line
+        while now - then < to * 1000:
+            lat, lon, v, w, _ = way.at((now - then) / 1000)
+            Unit.says("Set", 1, int(round(lon * 3600000)), int(round(lat * 3600000)), 0, 0, 0, 0, 0, 0); advance(200)
+            Unit.says("Add", 3, 0, 0, int(round(v * 3.6)) << 16 | int(round(w * 10)) % 3600); advance(300)
+    first, second, third = way.crossings[:3]
+    drive(first); check("a line can be set where the car is", now_is("lineState", "laps") == (0, 0), props)
+    press(8, 1); drive(first + 3); check("it is set, and kept for the next start", props["lineState"] == 1 and os.path.getsize(real(HOME + "data\\line")) == 16, props)
+    drive(second + 2); check("one lap", props["laps"] == 1, props); drive(third + 2); check("two", props["laps"] == 2, props)
+    lat, lon = way.start; log = the_log()
+    check("no position is in the log", not any(x in log for x in ("%d" % (lat * 3600000 // 1000), "%d" % (lon * 3600000 // 1000), "%.2f" % lat, "%.2f" % lon)))
+    press(9, 1); advance(500); check("forgotten, and the line stays", now_is("laps", "lineState") == (0, 1), props)
+    s, own = driver_display(); check("the page is on the driver display", own and sum(1 for i in range(1, len(s), 4) if s[i] > 60) > 2000)
+    press(6, 0); advance(500); check("the car's own is chosen: position and speed are not asked for any more", "[gps] stopped" in the_log(), the_log()[-400:])
+    press(8, 1); advance(300); press(6, 3); advance(1500); check("a line asked for while no page of ours was there is not set later", "a start line" not in the_log().split("[gps] stopped")[1])
 
 
 def pageslow():

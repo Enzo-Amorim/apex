@@ -259,7 +259,7 @@ void glue_command(int what, int value)
   switch (what) {
     case 6: if (value < 0 || value > 4) return; glue_show = value; break;
     case 7: if (value < 0 || value > 4) return; glue_page = value; break;
-    case 8: IN; pass.line = 1; OUT; return;
+    case 8: if (dim_shown >= SHOW_PAGE) { IN; pass.line = 1; OUT; } return;      /* only while our pages are painted: not some time later, at another place */
     case 9: IN; pass.clear = 1; OUT; return;
     case 10: glue_button = value != 0; break;
     default: return;

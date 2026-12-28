@@ -35,7 +35,7 @@ inside = files(PKG)
 for f in inside:
     if len(f.encode()) > 180 or re.search(r'[\\:*?"<>|]', f) or any(p in ("", "..") or p[-1] in ". " or p.startswith("._") for p in f.split("/")): problems.append("a name that Homebrew refuses: " + f)
     if os.path.getsize(os.path.join(PKG, f)) == 0: problems.append(f + " is empty")
-for f in ["ManifestFile.ini", conf["ViewProcess"], "qml/main.qml", "licenses/GPL-2.0.txt", "licenses/NOTICE.txt", "licenses/carplay-core.txt", "licenses/openihu.txt",
+for f in ["ManifestFile.ini", conf["ViewProcess"], "apexmotion.exe", "qml/main.qml", "licenses/GPL-2.0.txt", "licenses/NOTICE.txt", "licenses/carplay-core.txt", "licenses/openihu.txt",
           "licenses/ffmpeg-COPYING.LGPLv2.1", "licenses/dash-MIT.txt", "licenses/fonts-OFL.txt", "licenses/sensus-slint-MIT.txt"]:
     if f not in inside: problems.append(f + " is missing")
 for f in files("qml"):
@@ -44,8 +44,9 @@ for f in files("qml"):
 problems += manifest.check_folder(PKG)[0]
 for key, limit in (("VersionName", 23), ("Summary", 199), ("Author", 47)):
     if not conf[key] or len(conf[key].encode()) > limit: problems.append("%s is empty or longer than %d bytes" % (key, limit))
-newest = max(os.path.getmtime(os.path.join(at, f)) for d in ("app", "core", "dash", "h264") for at, _, fs in os.walk(d) if "build" not in at and "__pycache__" not in at for f in fs if f.endswith((".c", ".h", ".cpp", ".S")))
-if os.path.getmtime("build/unit/" + conf["ViewProcess"]) < newest: problems.append("the program is older than its source: make pkg")
+for exe, folders in ((conf["ViewProcess"], ("app", "core", "dash", "h264", "motion")), ("apexmotion.exe", ("motion",))):
+    newest = max(os.path.getmtime(os.path.join(at, f)) for d in folders for at, _, fs in os.walk(d) if "build" not in at and "__pycache__" not in at for f in fs if f.endswith((".c", ".h", ".cpp", ".S")))
+    if os.path.getmtime("build/unit/" + exe) < newest: problems.append("%s is older than its source: make pkg" % exe)
 dirty = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True).stdout.strip()
 if dirty: problems.append("not committed, so the source would not be that of the program:\n    " + dirty.replace("\n", "\n    "))
 if problems:

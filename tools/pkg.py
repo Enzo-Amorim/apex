@@ -11,9 +11,9 @@ os.chdir(HERE)
 out = "build/pkg"
 shutil.rmtree(out, ignore_errors=True)
 shutil.copytree("qml", out + "/qml", ignore=shutil.ignore_patterns(".DS_Store", "._*"))
-exe = [f for f in os.listdir("build/unit") if f.endswith(".exe")]
-assert len(exe) == 1, exe
-shutil.copy("build/unit/" + exe[0], out)
+exe = sorted(f for f in os.listdir("build/unit") if f.endswith(".exe"))
+assert exe == ["apex.exe", "apexmotion.exe"], exe      # the app, and the helper that it starts itself: the manifest names only the first
+for f in exe: shutil.copy("build/unit/" + f, out)
 for name in ("app_pane", "icon", "mini", "tile_icon"): shutil.copy("assets/%s.png" % name, out)
 os.makedirs(out + "/licenses")
 for source, name in (("LICENSE", "GPL-2.0.txt"), ("NOTICE.txt", "NOTICE.txt"), ("NOTICE-carplay-core.txt", "carplay-core.txt"), ("vendor/openihu-sdk/LICENSE", "openihu.txt"),

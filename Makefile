@@ -1,4 +1,4 @@
-# Builds the program for the head unit: build/unit/<name>.exe. Needs GNU make 4.3, clang with lld-link, llvm-ar and llvm-dlltool, python3.
+# Builds the two programs for the head unit: build/unit/<name>.exe and its helper apexmotion.exe. Needs GNU make 4.3, clang with lld-link, llvm-ar and llvm-dlltool, python3.
 SDK  := vendor/openihu-sdk
 B    := build/unit
 NAME := $(shell sed -n 's/^ViewProcess *= *\([^ ;]*\)\.exe.*/\1/p' app.conf)
@@ -18,8 +18,12 @@ SOFT_OBJS := $(addprefix $(B)/obj/,$(addsuffix .o,$(FF) h264/decoder.c h264/back
 OBJS  := $(addprefix $(B)/obj/,$(addsuffix .o,$(wildcard core/*.c $(DASH)/*.c app/*.c app/*.cpp))) $(B)/obj/crt0.o $(B)/obj/ihulib.o $(B)/obj/entry.o
 LIBS  := $(B)/lib/libihu_qt.a $(B)/lib/Qt5Core.lib $(B)/lib/Qt5Gui.lib $(B)/lib/Qt5Quick.lib $(B)/lib/libihu_coredll.a $(B)/lib/coredll.lib
 EXE   := $(B)/$(NAME).exe
+# the helper, a program of its own (motion/helper.c says why): nothing of the core or of Qt in it
+HELP  := $(B)/apexmotion.exe
+HELP_OBJS := $(B)/obj/motion/helper.c.o $(B)/obj/crt0.o $(B)/obj/ihulib.o $(B)/obj/entry.o
+LINK  := lld-link /machine:arm /filealign:0x1000 /subsystem:windows /entry:ihu_arm_entry /nodefaultlib /base:0x10000 /merge:.rdata=.data /opt:ref /Brepro
 
-unit: $(EXE)
+unit: $(EXE) $(HELP)
 
 $(SOFT_OBJS): $(B)/obj/%.o: %
 	@mkdir -p $(@D)
@@ -28,6 +32,9 @@ $(B)/obj/core/convert.c.o: MORE := -mfpu=neon
 $(B)/obj/%.c.o: %.c
 	@mkdir -p $(@D)
 	@clang $(BASE) -std=c11 $(MORE) -MMD -MP -c $< -o $@
+$(B)/obj/motion/%.c.o: motion/%.c Makefile | $(B)/lib/.ce
+	@mkdir -p $(@D)
+	@clang -I$(B)/gen $(IHU_CFLAGS) -Wextra -Wframe-larger-than=3900 -std=c11 -MMD -MP -c $< -o $@
 $(B)/obj/%.cpp.o: %.cpp
 	@mkdir -p $(@D)
 	@clang++ $(BASE) -std=c++17 -fno-exceptions -fno-rtti -fno-threadsafe-statics -MMD -MP -c $< -o $@
@@ -49,14 +56,17 @@ $(B)/lib/.ce: $(SDK)/spec/coredll.spec core/coredll_more.spec
 
 $(OBJS): Makefile app.conf | $(B)/lib/.ce      # the header that comes with the list has to be there first
 $(EXE): $(OBJS) $(SOFT_OBJS) $(B)/lib/.qt $(B)/lib/.ce
-	@lld-link /machine:arm /filealign:0x1000 /subsystem:windows /entry:ihu_arm_entry /nodefaultlib /base:0x10000 /merge:.rdata=.data /opt:ref /Brepro \
-	  /map:$(@:.exe=.map) /out:$@ $(OBJS) $(SOFT_OBJS) $(LIBS)
+	@$(LINK) /map:$(@:.exe=.map) /out:$@ $(OBJS) $(SOFT_OBJS) $(LIBS)
+	@python3 $(SDK)/tools/ihu-cefix.py $@
+	@python3 $(SDK)/tools/ihu-check.py $@
+$(HELP): $(HELP_OBJS) $(B)/lib/.ce
+	@$(LINK) /map:$(@:.exe=.map) /out:$@ $(HELP_OBJS) $(B)/lib/libihu_coredll.a $(B)/lib/coredll.lib
 	@python3 $(SDK)/tools/ihu-cefix.py $@
 	@python3 $(SDK)/tools/ihu-check.py $@
 
-pkg: $(EXE)
+pkg: $(EXE) $(HELP)
 	@python3 tools/pkg.py
 
--include $(OBJS:.o=.d)
+-include $(OBJS:.o=.d) $(HELP_OBJS:.o=.d)
 .DELETE_ON_ERROR:
 .PHONY: unit pkg

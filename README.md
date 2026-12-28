@@ -44,12 +44,22 @@ It stands on [CarPlay Core](https://github.com/nis057489/Sensus-CarPlay-Core), w
 
 - **A crash is fixed.** When the iPhone is connected again while a picture is being copied, the decoder's memory went away under
   the copy. Lysview 2.0.2 ended this way in our car. `tests/test_unit.py cut` plays it: the old code fails, this one passes.
-- **Less waiting.** A picture is noticed when it comes and not at the next look every 4 ms, a touch goes on after 4 ms at most
-  instead of 8, and the search for the unit's programs no longer falls between two pictures.
+- **Less waiting.** A picture goes to the decoder when it comes and not at the second look after that, 4 ms later (counted in
+  the emulator, the processor's own time left out), a touch goes on after 4 ms at most instead of 8, and the search for the unit's programs no longer falls between two pictures.
 - **Our page gives way.** It is painted on a thread behind CarPlay's, only what is new is written, and it slows down when
   the centre screen falls behind.
 - `data\out\view-*.log` says how fast it was: `[speed]` the pictures that came, were decoded and drawn, `[delay]` from coming
   to drawn.
+
+- The log does not say where a finger was: that would tell what was typed on the iPhone's keyboard.
+
+## Not proven
+
+- Anything in a car, how smooth it is above all.
+- After a crash the car's own map comes back at once, and after a forced end at the next start of Apex. The second one needs
+  the unit to have kept a note in memory, which only a car can show. Restarting the unit brings the map back in any case.
+- If our page ends badly within its first minute, the next start leaves the driver display alone. After the second time it
+  stays so until a page is chosen again.
 
 ## Build and test
 

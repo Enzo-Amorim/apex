@@ -58,6 +58,9 @@ It stands on [CarPlay Core](https://github.com/nis057489/Sensus-CarPlay-Core), w
 - Anything in a car, how smooth it is above all.
 - After a crash the car's own map comes back at once, and after a forced end at the next start of Apex. The second one needs
   the unit to have kept a note in memory, which only a car can show. Restarting the unit brings the map back in any case.
+- The reversing camera comes before CarPlay in every order that was tried in the emulator, but one: when the car's CarPlay program takes more
+  than about half a second to notice the camera, just as Apex asks for the screen, CarPlay can stay in front. Whether a car is ever that slow is
+  not known. So look behind you, and do not trust the camera alone while this is a beta.
 - If our page ends badly within its first minute, the next start leaves the driver display alone. After the second time it
   stays so until a page is chosen again.
 

@@ -41,7 +41,7 @@ The package itself is in [packages/](packages/). It is made for the IHU 3.2 only
 - Lap times rest on about two positions a second. How exact they are in a car is not known.
 - Use one app of this kind at a time: close Lysview, CarPlay Full and Dash first.
 - Driver Display Information has to be on *Show map*.
-- If the unit freezes: hold the home button under the centre screen for about 20 seconds.
+- If the unit freezes: unplug the iPhone and wait two minutes. If it is still frozen, lock the car, take the key away and wait five minutes.
 
 ## What it changes in the unit
 
